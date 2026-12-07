@@ -5,6 +5,8 @@ let trackedSel = null;
 const msg = t => (document.getElementById("msg").innerHTML = t || "");
 
 window.__rtlog?.("taskpane.js running; Office=" + typeof Office);
+// anything that fails inside Word is invisible otherwise: show it in the panel and send it to the server log
+window.addEventListener("unhandledrejection", e => { const m = (e.reason && e.reason.message) || String(e.reason); window.__rtlog?.("unhandled: " + m); msg(m); });
 Office.onReady(async info => {
   window.__rtlog?.("onReady host=" + info.host + " platform=" + info.platform + " WordApi1.3=" +
     (Office.context.requirements && Office.context.requirements.isSetSupported("WordApi", "1.3")));
@@ -24,7 +26,7 @@ Office.onReady(async info => {
     cs.collections.map(c => `<option value="${c.id}">Only in: ${esc(name(c.id))}</option>`).join("");
   document.getElementById("scope").value = Office.context.document.settings.get("rt_scope") || "";
   document.getElementById("scope").onchange = e => { Office.context.document.settings.set("rt_scope", e.target.value); Office.context.document.settings.saveAsync(); };
-  document.getElementById("btnAnalyse").onclick = analyseSelection;
+  document.getElementById("btnAnalyse").onclick = () => analyseSelection().catch(e => { window.__rtlog?.("analyse failed: " + e.message); msg(e.message); });
   document.getElementById("btnRefresh").onclick = refresh;
   document.getElementById("btnBib").onclick = insertBibliography;
   document.getElementById("btnScan").onclick = scanSelection;
