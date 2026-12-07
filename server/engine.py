@@ -84,8 +84,8 @@ def _fts_query(text):
     return " OR ".join(f'"{w}"' for w in ws)
 
 
-def candidates(text: str, qv, max_docs=8, allowed=None):
-    """Best 2 chunks per document by vector + keyword match. Returns (ranked, rows):
+def candidates(text: str, qv, max_docs=8, allowed=None, per_doc=2):
+    """Best per_doc chunks per document by vector + keyword match. Returns (ranked, rows):
     ranked = [(doc_id, [(chunk_id, cosine), ...]), ...] best document first; rows = chunk rows by id.
     qv=None (no query vector, e.g. embedding quota used up): keyword match only, scored by rank."""
     hits = [] if qv is None else INDEX.search(qv, k=80 if allowed is None else 2000)
@@ -111,13 +111,13 @@ def candidates(text: str, qv, max_docs=8, allowed=None):
     for cid, (did, s) in list(cand.items()):
         if s is None and cid in rows:
             cand[cid] = (did, float(np.frombuffer(rows[cid]["emb"], dtype=np.float32) @ qv))
-    # best 2 chunks per document
-    per_doc = {}
+    # best per_doc chunks per document
+    best = {}
     for cid, (did, s) in sorted(cand.items(), key=lambda kv: -kv[1][1]):
-        per_doc.setdefault(did, [])
-        if len(per_doc[did]) < 2:
-            per_doc[did].append((cid, s))
-    return sorted(per_doc.items(), key=lambda kv: -kv[1][0][1])[:max_docs * 2], rows
+        best.setdefault(did, [])
+        if len(best[did]) < per_doc:
+            best[did].append((cid, s))
+    return sorted(best.items(), key=lambda kv: -kv[1][0][1])[:max_docs * 2], rows
 
 
 def local_search(text: str, max_docs=8, allowed=None):

@@ -229,3 +229,65 @@ document.getElementById("docNotes").addEventListener("input", e => {
     document.getElementById("notesSaved").textContent = "Saved ✔";
   }, 700);
 });
+
+// ------------------------------------------------------------------ ask this paper
+// Answers and passages are model/PDF text: always set with textContent, never innerHTML.
+const STARTERS = [
+  "What is the main finding of this paper?",
+  "Which materials and methods were used?",
+  "What key results and numbers are reported?",
+  "What limitations or open questions do the authors mention?",
+  "How does this work compare with earlier studies?",
+];
+const askQ = document.getElementById("askQ"), askGo = document.getElementById("askGo"), askLog = document.getElementById("askLog");
+for (const q of STARTERS) {
+  const b = document.createElement("button");
+  b.className = "small"; b.textContent = q; b.onclick = () => askPaper(q);
+  document.getElementById("askChips").append(b);
+}
+askGo.onclick = () => askPaper(askQ.value);
+askQ.onkeydown = e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); askPaper(askQ.value); } };
+
+async function goToPage(page, text) {
+  if (!pdf) return;
+  const p = pages[Math.min(Math.max(page, 1), pdf.numPages) - 1];
+  await renderPage(p);
+  p.div.scrollIntoView();
+  if (text) flashText(p, text);
+}
+
+async function askPaper(question) {
+  question = question.trim();
+  if (!question || askGo.disabled) return;
+  askQ.value = ""; askGo.disabled = true;
+  const turn = document.createElement("div"), q = document.createElement("div"), out = document.createElement("div");
+  turn.className = "qa"; q.className = "q"; q.textContent = question;
+  out.className = "a muted"; out.textContent = "Reading this paper…";
+  turn.append(q, out); askLog.append(turn); turn.scrollIntoView({ block: "nearest" });
+  try {
+    const r = await RT.askStream({ question, doc_id: DOC_ID }, out);
+    const a = document.createElement("div"); a.className = "a"; a.textContent = r.answer;
+    out.replaceWith(a);
+    if (r.model && r.model.endsWith("(local)")) {
+      const n = document.createElement("div"); n.className = "small muted";
+      n.textContent = `Gemini's limit is used up, so ${r.model} answered on this computer.`;
+      turn.append(n);
+    }
+    if (r.cited.length) {  // one button per cited passage: jump to it and flash it in the PDF
+      const row = document.createElement("div"); row.className = "pages";
+      const shown = new Set();
+      for (const s of r.cited) {
+        if (shown.has(s.page)) continue;
+        shown.add(s.page);
+        const b = document.createElement("button");
+        b.className = "small"; b.textContent = "Show p. " + s.page; b.title = s.text.slice(0, 200);
+        b.onclick = () => goToPage(s.page, s.text.slice(0, 120));
+        row.append(b);
+      }
+      turn.append(row);
+    }
+  } catch (e) {
+    let msg = e.message; try { msg = JSON.parse(e.message).detail || msg; } catch (_) {}
+    out.className = "a bad"; out.textContent = msg;
+  } finally { askGo.disabled = false; }
+}

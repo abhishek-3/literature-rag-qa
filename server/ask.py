@@ -30,13 +30,23 @@ def short_ref(doc) -> str:
 
 
 def retrieve(question, k=6, allowed=None):
-    """Top k passages, at most 2 per paper, best first."""
+    """Top k passages, best first: at most 2 per paper, or up to k from one paper when the question is about
+    that paper. Then its opening passages (title, abstract) always come first, so overview questions
+    ("what is the main finding?") find them even when no passage shares the question's words."""
     try:
         qv = ai.embed([question], "query")[0]
     except ai.AIError:  # Gemini embedding quota used up: keyword search still finds passages
         qv = None
-    ranked, rows = engine.candidates(question, qv, max_docs=k, allowed=allowed)
-    scored = sorted(((s, cid, did) for did, lst in ranked for cid, s in lst), reverse=True)[:k]
+    one = allowed is not None and len(allowed) == 1
+    ranked, rows = engine.candidates(question, qv, max_docs=k, allowed=allowed, per_doc=k if one else 2)
+    scored = sorted(((s, cid, did) for did, lst in ranked for cid, s in lst), reverse=True)
+    if one:
+        (did,) = allowed
+        head = db.q("SELECT id, doc_id, page, text FROM chunks WHERE doc_id=? ORDER BY id LIMIT 2", (did,))
+        rows.update({r["id"]: r for r in head})
+        ids = {r["id"] for r in head}
+        scored = [(None, r["id"], did) for r in head] + [x for x in scored if x[1] not in ids]
+    scored = scored[:k]
     out, docs = [], {}
     for s, cid, did in scored:
         if did not in docs:
@@ -45,7 +55,8 @@ def retrieve(question, k=6, allowed=None):
             continue
         out.append({"doc": engine.public_doc(docs[did]), "ref": short_ref(docs[did]), "chunk_id": cid,
                     "page": rows[cid]["page"], "text": rows[cid]["text"],
-                    "similarity": engine.sim_pct(s) if qv is not None else None, "match": "meaning" if qv is not None else "keywords"})
+                    "similarity": engine.sim_pct(s) if qv is not None and s is not None else None,
+                    "match": "opening" if s is None else "meaning" if qv is not None else "keywords"})
     return out
 
 

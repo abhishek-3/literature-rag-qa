@@ -280,6 +280,16 @@ class AskTest(unittest.TestCase):
         import app
         self.assertEqual(TestClient(app.app, base_url=BASE).post("/api/ask", json={"question": "  "}).status_code, 400)
 
+    def test_ask_this_paper_searches_only_that_paper(self):
+        from fastapi.testclient import TestClient
+        import app
+        c = TestClient(app.app, base_url=BASE)
+        with mock.patch.object(self.ask, "ask", return_value={"answer": "x"}) as ask:
+            self.assertEqual(c.post("/api/ask", json={"question": "q", "doc_id": 7}).status_code, 200)
+        self.assertEqual(ask.call_args.kwargs["allowed"], {7})
+        self.assertEqual(c.post("/api/ask", json={"question": "q", "doc_id": "seven"}).status_code, 400)
+
+
 
 class UploadTest(unittest.TestCase):
     @classmethod
@@ -465,6 +475,21 @@ class OllamaFallbackTest(unittest.TestCase):
         with mock.patch.object(ai, "embed", side_effect=ai.DailyLimit("out")),                 mock.patch.object(engine, "candidates", return_value=([], {})) as cand:
             self.assertEqual(ask.retrieve("humidity"), [])
         self.assertIsNone(cand.call_args.args[1])
+
+    def test_one_paper_question_gets_its_opening_and_more_than_two_passages(self):
+        import ask
+        engine = ask.engine
+        hits = [(7, [(30, 0.9), (31, 0.8), (1, 0.7)])]  # chunk 1 is also an opening passage: listed once
+        rows = {i: {"id": i, "page": 4, "text": f"t{i}"} for i in (30, 31, 1)}
+        head = [{"id": 1, "doc_id": 7, "page": 1, "text": "abstract"}, {"id": 2, "doc_id": 7, "page": 1, "text": "intro"}]
+        with mock.patch.object(ai, "embed", side_effect=ai.DailyLimit("out")), \
+                mock.patch.object(engine, "candidates", return_value=(hits, rows)) as cand, \
+                mock.patch.object(ask.db, "q", return_value=head), \
+                mock.patch.object(ask.db, "get_doc", return_value={"id": 7, "title": "T", "authors": [], "year": 2020}):
+            out = ask.retrieve("What is the main finding?", k=6, allowed={7})
+        self.assertEqual(cand.call_args.kwargs["per_doc"], 6)
+        self.assertEqual([s["chunk_id"] for s in out], [1, 2, 30, 31])
+        self.assertEqual([s["match"] for s in out], ["opening", "opening", "keywords", "keywords"])
 
     def test_find_references_without_embeddings_uses_shared_words(self):
         import engine

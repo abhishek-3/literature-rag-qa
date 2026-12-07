@@ -35,6 +35,12 @@
   .ann textarea { margin-top: 6px; font-size: 12px; }
   .ann .meta { font-size: 11px; color: var(--muted); }
   #docNotes { min-height: 120px; font-size: 13px; }
+  #askChips button { display: block; width: 100%; text-align: left; margin: 4px 0; font-size: 12px; white-space: normal; height: auto; }
+  .qa { margin: 10px 0; font-size: 13px; }
+  .qa .q { font-weight: 600; margin-bottom: 4px; }
+  .qa .a { white-space: pre-wrap; }
+  .qa .a.bad { color: var(--bad); }
+  .qa .pages button { margin: 4px 4px 0 0; }
   @media (max-width: 900px) { .body { grid-template-columns: 1fr; } aside { display: none; } }
 </style>
 </head>
@@ -55,6 +61,13 @@
     <div id="viewer"></div>
     <aside>
       <div class="small muted" id="cite"></div>
+      <h2>Ask this paper</h2>
+      <div id="askChips"></div>
+      <div id="askLog" aria-live="polite"></div>
+      <div class="row" style="margin-top:6px">
+        <textarea id="askQ" rows="2" style="flex:1" placeholder="Ask anything about this paper… (Enter to send)" aria-label="Question about this paper"></textarea>
+        <button class="primary small" id="askGo">Ask</button>
+      </div>
       <h2>My notes on this paper</h2>
       <textarea id="docNotes" placeholder="Summary, key findings, how you'll use it in your writing… (saves automatically)"></textarea>
       <div class="small muted" id="notesSaved"></div>
@@ -71,7 +84,7 @@
   <span class="sw pink" data-c="pink" title="Pink"></span>
   <button class="small" id="popCopy">Copy quote</button>
 </div>
-<script src="/library/common.js?v=9"></script>
-<script src="/library/reader.js?v=9"></script>
+<script src="/library/common.js?v=10"></script>
+<script src="/library/reader.js?v=10"></script>
 </body>
 </html>

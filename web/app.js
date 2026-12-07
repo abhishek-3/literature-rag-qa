@@ -537,7 +537,7 @@ async function runAsk() {
   const out = document.getElementById("askOut"), btn = document.getElementById("btnAsk");
   btn.disabled = true; out.replaceChildren(el("div", "card muted", "Reading your papers…"));
   try {
-    const r = await askStream({ question, collection_id: document.getElementById("askColl").value || null }, out);
+    const r = await RT.askStream({ question, collection_id: document.getElementById("askColl").value || null }, out);
     const card = el("div", "card");
     card.append(el("div", "", r.answer));
     card.firstChild.style.whiteSpace = "pre-wrap";
@@ -560,29 +560,6 @@ async function runAsk() {
   } catch (e) {
     out.replaceChildren(el("div", "card bad", apiMessage(e)));
   } finally { btn.disabled = false; }
-}
-
-// Reads /api/ask/stream: shows the answer while a local model writes it, returns the final checked answer.
-async function askStream(body, out) {
-  const resp = await fetch("/api/ask/stream", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
-  if (!resp.ok) throw new Error((await resp.text()) || resp.statusText);
-  const reader = resp.body.getReader(), dec = new TextDecoder();
-  const live = el("div", "card muted", ""); live.style.whiteSpace = "pre-wrap";
-  let buf = "";
-  for (;;) {
-    const { value, done } = await reader.read();
-    if (done) break;
-    buf += dec.decode(value, { stream: true });
-    let i;
-    while ((i = buf.indexOf("\n")) >= 0) {
-      const ev = JSON.parse(buf.slice(0, i)); buf = buf.slice(i + 1);
-      if (ev.type === "delta") { if (!live.isConnected) out.replaceChildren(live); live.textContent += ev.text; }
-      else if (ev.type === "reset") live.textContent = "";
-      else if (ev.type === "error") throw new Error(JSON.stringify({ detail: ev.detail }));
-      else if (ev.type === "done") return ev;
-    }
-  }
-  throw new Error("The answer was cut off. Try again.");
 }
 
 function sourceCard(s) {

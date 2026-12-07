@@ -3,6 +3,7 @@
 A desktop reference manager for Windows with a built-in question-answering tool and a Word panel.
 
 - **Library:** add PDFs (upload or watch a folder), edit details, organise in collections, read and highlight in the built-in viewer.
+- **Ask this paper:** while reading, ask about the open paper from the side panel, or pick a ready-made question (main finding, methods, key numbers, limitations, comparison with earlier work). Answers cite the page, and a button jumps to the passage and highlights it.
 - **Ask:** type a question and get an answer written only from your own papers. Every sentence cites the paper and page, and each source card opens the PDF at that page. If your papers do not cover the question, it says so instead of guessing.
 - **Find references:** paste a sentence and see which of your papers support it, plus matches from OpenAlex, Semantic Scholar and arXiv.
 - **Word panel:** select a sentence in Word, find a reference, insert a citation and a bibliography in many styles.

@@ -346,6 +346,11 @@ def _ask_args(body):
         raise HTTPException(400, "Question is empty.")
     if len(question) > 2000:
         raise HTTPException(400, "Question is too long (2000 characters at most).")
+    if body.get("doc_id") is not None:  # the reader's "Ask this paper"
+        try:
+            return question, {int(body["doc_id"])}
+        except (TypeError, ValueError):
+            raise HTTPException(400, "doc_id must be a number.")
     allowed = organize.doc_ids_in_collection(int(body["collection_id"])) if body.get("collection_id") else None
     return question, allowed
 
