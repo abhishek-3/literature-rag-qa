@@ -1,0 +1,197 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Reference Tracker</title>
+<script>try { const t = localStorage.getItem("rt_theme"); if (t && t !== "auto") document.documentElement.dataset.theme = t; } catch (e) {}</script>
+<link rel="stylesheet" href="/library/style.css?v=9">
+</head>
+<body>
+<div class="shell">
+  <aside class="rail">
+    <div class="brand"><div class="logo" role="img" aria-label="Reference Tracker logo"></div><div><b>Reference Tracker</b><span>Library · Finder · Cite</span></div></div>
+    <nav class="tabs">
+      <button data-tab="home" class="active" title="Home (G then H)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg><span class="lbl">Home</span></button>
+      <button data-tab="library" title="Library (G then L)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5V4.5A1.5 1.5 0 0 1 5.5 3H20v15H5.5A1.5 1.5 0 0 0 4 19.5Zm0 0A1.5 1.5 0 0 0 5.5 21H20"/><path d="M8 7h8M8 11h6"/></svg><span class="lbl">Library</span><span class="pill info hidden" id="libBadge"></span></button>
+      <button data-tab="check" title="Check a sentence (G then C)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5M8 11h6M11 8v6"/></svg><span class="lbl">Find references</span></button>
+      <button data-tab="ask" title="Ask your library (G then A)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a8 8 0 0 1-11.5 7.2L3 21l1.8-6A8 8 0 1 1 21 12Z"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .8-1 1.5M12 16.5h.01"/></svg><span class="lbl">Ask</span></button>
+      <button data-tab="notes" title="Highlights & notes (G then N)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 11-6 6v3h9l3-3"/><path d="m22 12-4.6 4.6a2 2 0 0 1-2.8 0l-5.2-5.2a2 2 0 0 1 0-2.8L14 4"/></svg><span class="lbl">Highlights &amp; notes</span></button>
+      <button data-tab="requests" title="PDF requests (G then R)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0-4-4m4 4 4-4"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg><span class="lbl">PDF requests</span><span id="reqBadge" class="pill warn hidden"></span></button>
+      <button data-tab="settings" title="Settings (G then S)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg><span class="lbl">Settings</span></button>
+    </nav>
+    <div class="foot">
+      <div class="health-dot" id="healthDot"><i></i><span id="statusLine">Connecting…</span></div>
+      <div class="themes" id="themes" title="Theme">
+        <button data-theme="light" title="Light">☀</button><button data-theme="auto" title="Follow Windows">◐</button><button data-theme="dark" title="Dark">☾</button>
+      </div>
+    </div>
+  </aside>
+
+  <div class="content">
+    <header class="top">
+      <h1 id="pageTitle">Home</h1>
+      <div class="spacer"></div>
+      <button class="searchbtn" id="openPalette" title="Search papers and commands">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+        Search papers or jump to…<kbd>Ctrl K</kbd></button>
+      <button class="ghost icon" id="btnHelp" title="Keyboard shortcuts (?)">?</button>
+    </header>
+
+    <main>
+      <!-- HOME -->
+      <section id="tab-home">
+        <div class="hero">
+          <h1 id="heroHello">Welcome back</h1>
+          <p id="heroSub">Your references, PDFs and citations in one place, with questions answered from your own papers.</p>
+          <div class="row">
+            <button data-go="check">🔎 Find references for a sentence</button>
+            <button data-go="addfolder">📁 Add a folder of PDFs</button>
+            <button data-go="palette">⌘ Search everything</button>
+          </div>
+        </div>
+        <div class="stats" id="stats">
+          <div class="card stat"><div class="skel" style="height:30px;width:60%"></div><div class="skel" style="height:12px;width:80%;margin-top:8px"></div></div>
+          <div class="card stat"><div class="skel" style="height:30px;width:60%"></div><div class="skel" style="height:12px;width:80%;margin-top:8px"></div></div>
+          <div class="card stat"><div class="skel" style="height:30px;width:60%"></div><div class="skel" style="height:12px;width:80%;margin-top:8px"></div></div>
+          <div class="card stat"><div class="skel" style="height:30px;width:60%"></div><div class="skel" style="height:12px;width:80%;margin-top:8px"></div></div>
+        </div>
+        <div class="dash" id="dash"></div>
+      </section>
+
+      <!-- LIBRARY -->
+      <section id="tab-library" class="hidden">
+        <div class="page-actions">
+          <button class="primary" id="btnFolder" title="Add a folder; subfolders become collections (Ctrl+O)">📁 Add folder</button>
+          <button id="btnFiles" title="Add individual PDF files">📄 Add PDFs</button>
+          <button id="btnRescan" title="Look for new PDFs in your watched folders">↻ Rescan</button>
+          <button id="btnImport" title="Import a BibTeX (.bib) or RIS (.ris) file from Mendeley, Zotero, EndNote or a publisher">⬇ Import .bib / .ris</button>
+          <button id="btnExport" title="Export references as BibTeX or RIS">⬆ Export</button>
+          <input type="file" id="importFile" accept=".bib,.ris,.txt" class="hidden">
+          <div class="spacer"></div>
+          <input id="filter" placeholder="Filter by title, author, journal, year, tag…  ( / )" style="width:340px">
+        </div>
+        <div id="progressBox" class="card progress hidden">
+          <div class="row small"><span class="spinner"></span><span id="progressText"></span></div>
+          <div class="bar" style="margin-top:8px"><div id="progressBar" style="width:0"></div></div>
+        </div>
+        <div class="libgrid">
+          <aside class="side card">
+            <div class="navitem" data-nav="all">📚 All papers <span class="cnt" id="cntAll"></span></div>
+            <div class="navitem" data-nav="unfiled">📄 Unfiled <span class="cnt" id="cntUnfiled"></span></div>
+            <div class="navitem" data-nav="nopdf">⏳ No PDF yet <span class="cnt" id="cntNoPdf"></span></div>
+            <div class="navitem" data-nav="check">⚠ Needs attention <span class="cnt" id="cntCheck"></span></div>
+            <div class="sidehead">Collections <button class="small ghost" id="newColl" title="New collection">＋</button></div>
+            <div id="collTree"></div>
+            <div class="sidehead">Tags</div>
+            <div id="tagList"></div>
+            <div class="sidehead">Watched folders</div>
+            <div id="folderList" class="small muted" style="padding:0 6px"></div>
+            <div class="small muted" style="margin:12px 6px 4px">Tip: drag papers onto a collection. Right-click a collection to rename it or add a sub-collection.</div>
+          </aside>
+          <div style="min-width:0">
+            <div id="bulkBar" class="card row hidden" style="margin-bottom:10px">
+              <b id="selCount"></b>
+              <select id="bulkColl"><option value="">Add to collection…</option></select>
+              <button class="small" id="bulkRemove">Remove from this collection</button>
+              <input id="bulkTag" placeholder="Add tag…" style="width:140px" list="tagNames">
+              <button class="small" id="bulkTagBtn">Tag</button>
+              <div class="spacer"></div>
+              <button class="small ghost" id="bulkClear">Clear (Esc)</button>
+            </div>
+            <datalist id="tagNames"></datalist>
+            <div class="row" style="margin:0 2px 8px"><h2 id="viewTitle" style="margin:0"></h2><span class="small muted" id="viewCount"></span>
+              <div class="spacer"></div>
+              <select id="sortBy" class="small" title="Sort">
+                <option value="added">Recently added</option><option value="year">Newest first</option>
+                <option value="title">Title A–Z</option><option value="author">First author A–Z</option></select></div>
+            <div class="tablewrap">
+            <table>
+              <thead><tr><th style="width:28px"><input type="checkbox" id="selAll"></th><th>Title</th><th>Authors</th><th>Year</th><th>Journal</th><th>Status</th><th></th></tr></thead>
+              <tbody id="docRows"></tbody>
+            </table>
+            </div>
+            <div id="moreRows" class="row hidden" style="justify-content:center;margin-top:10px"><button id="btnMore">Show more</button></div>
+            <div id="emptyMsg" class="empty hidden"><div class="big">📚</div><h2>Your library is empty</h2>
+              <p>Click <b>Add folder</b> and choose the folder that holds your downloaded papers.<br>Its subfolders become collections automatically. You can also drop PDFs onto this window.</p></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- HIGHLIGHTS & NOTES -->
+      <section id="tab-notes" class="hidden">
+        <div class="page-actions">
+          <span class="small muted">Open a paper with <b>Read</b>, select text and pick a colour. Click any highlight to jump back to it in the PDF.</span>
+          <div class="spacer"></div>
+          <input id="annFilter" placeholder="Search highlights, notes, titles…" style="width:320px">
+        </div>
+        <div id="annAll"></div>
+      </section>
+
+      <!-- REQUESTS -->
+      <section id="tab-requests" class="hidden">
+        <div class="card" style="margin-bottom:14px">
+          <h2>Papers to download</h2>
+          <p class="muted small" style="margin:0">These papers' <b>abstracts</b> match sentences you checked, but the full text isn't open access or in your library.
+            Download each PDF through your university access and put it in a watched folder (or click <b>Add PDFs</b>).
+            Once it's added, the request is marked <b>received</b> automatically, and you can check the sentence again for the exact line.</p>
+        </div>
+        <div id="reqList"></div>
+      </section>
+
+      <!-- CHECK -->
+      <section id="tab-check" class="hidden">
+        <div class="card">
+          <h2>Find references for a sentence</h2>
+          <textarea id="checkText" rows="4" placeholder="Paste one or two sentences from your document…  (Ctrl+Enter to search)"></textarea>
+          <div class="row" style="margin-top:10px">
+            <button class="primary" id="btnCheck">Find references</button>
+            <select id="checkStyle" title="Citation style used when copying a reference"></select>
+            <select id="checkColl" title="Limit the library search to one collection"><option value="">Search whole library</option></select>
+            <div class="spacer"></div>
+            <span class="small muted">Passage text is sent to Google Gemini for matching. Online search sends only keywords you approve.</span>
+          </div>
+        </div>
+        <div id="checkOut" style="margin-top:12px"></div>
+      </section>
+
+      <!-- ASK -->
+      <section id="tab-ask" class="hidden">
+        <div class="card">
+          <h2>Ask your library</h2>
+          <textarea id="askText" rows="3" maxlength="2000" placeholder="Ask a question about your papers…  (Ctrl+Enter to ask)"></textarea>
+          <div class="row" style="margin-top:10px">
+            <button class="primary" id="btnAsk">Ask</button>
+            <select id="askColl" title="Limit the question to one collection"><option value="">Ask the whole library</option></select>
+            <div class="spacer"></div>
+            <span class="small muted">Answers use only your papers and cite paper and page. Passages are sent to Gemini.</span>
+          </div>
+        </div>
+        <div id="askOut" style="margin-top:12px" aria-live="polite"></div>
+      </section>
+
+      <!-- SETTINGS -->
+      <section id="tab-settings" class="hidden">
+        <div class="card" style="margin-bottom:14px">
+          <h2>Settings</h2>
+          <div class="form-grid" id="settingsForm"></div>
+          <div class="row" style="margin-top:14px"><button class="primary" id="btnSaveSettings">Save</button><span id="savedMsg" class="small muted"></span></div>
+        </div>
+        <div class="card">
+          <h2>Backups</h2>
+          <p class="small muted" style="margin-top:0">Your library (details, collections, tags, highlights and notes) is backed up automatically once a day. The last 7 backups are kept (a few MB each). Your PDF files and the search index are not copied, because they can be rebuilt from your PDFs.</p>
+          <div class="row"><button id="btnBackup">Back up now</button><button id="btnBackupFolder" class="ghost">Open backup folder</button><span id="backupInfo" class="small muted"></span></div>
+        </div>
+      </section>
+    </main>
+  </div>
+</div>
+
+<div id="modal" class="modal hidden"><div class="card" id="modalBody"></div></div>
+<div id="toasts"></div>
+
+<script src="/library/common.js?v=9"></script>
+<script src="/library/app.js?v=9"></script>
+<script src="/library/ux.js?v=9"></script>
+</body>
+</html>

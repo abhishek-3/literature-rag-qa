@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Reader · Reference Tracker</title>
+<script>try { const t = localStorage.getItem("rt_theme"); if (t && t !== "auto") document.documentElement.dataset.theme = t; } catch (e) {}</script>
+<link rel="stylesheet" href="/library/style.css?v=9">
+<script src="/library/vendor/pdf.min.js"></script>
+<style>
+  html, body { height: 100%; overflow: hidden; }
+  .shell { display: grid; grid-template-rows: auto 1fr; height: 100vh; }
+  .bar { display: flex; gap: 8px; align-items: center; padding: 10px 16px; background: var(--panel); border-bottom: 1px solid var(--line); height: auto; border-radius: 0; overflow: visible; }
+  .bar .ttl { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 55vw; }
+  .body { display: grid; grid-template-columns: 1fr 340px; min-height: 0; }
+  #viewer { overflow: auto; background: #525659; padding: 16px 0; position: relative; }
+  .page { position: relative; margin: 0 auto 14px; background: #fff; box-shadow: 0 1px 6px rgba(0,0,0,.35); }
+  .page canvas { display: block; }
+  .page .pnum { position: absolute; right: 6px; bottom: 4px; color: #999; font-size: 11px; z-index: 3; user-select: none; }
+  .textLayer { position: absolute; inset: 0; overflow: hidden; line-height: 1; z-index: 2; }
+  .textLayer span, .textLayer br { color: transparent; position: absolute; white-space: pre; cursor: text; transform-origin: 0 0; }
+  .textLayer ::selection { background: rgba(0, 90, 255, .3); }
+  .textLayer .flash { background: rgba(255, 160, 0, .45); border-radius: 2px; }
+  .hl { position: absolute; z-index: 1; mix-blend-mode: multiply; border-radius: 2px; pointer-events: none; }
+  .hl.yellow { background: rgba(255, 226, 0, .55); } .hl.green { background: rgba(80, 220, 120, .5); }
+  .hl.blue { background: rgba(90, 170, 255, .5); } .hl.pink { background: rgba(255, 120, 180, .5); }
+  .hl.active { outline: 2px solid #d24; }
+  #pop { position: fixed; z-index: 20; display: none; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 6px; box-shadow: 0 4px 14px rgba(0,0,0,.25); }
+  .sw { width: 20px; height: 20px; border-radius: 50%; border: 2px solid var(--panel); cursor: pointer; display: inline-block; vertical-align: middle; }
+  .sw.yellow { background: #ffe200; } .sw.green { background: #50dc78; } .sw.blue { background: #5aaaff; } .sw.pink { background: #ff78b4; }
+  aside { border-left: 1px solid var(--line); background: var(--panel); overflow: auto; padding: 12px; }
+  aside h2 { margin-top: 12px; }
+  .ann { border: 1px solid var(--line); border-left-width: 4px; border-radius: 6px; padding: 8px; margin: 8px 0; cursor: pointer; font-size: 13px; }
+  .ann.yellow { border-left-color: #ffe200; } .ann.green { border-left-color: #50dc78; } .ann.blue { border-left-color: #5aaaff; } .ann.pink { border-left-color: #ff78b4; }
+  .ann textarea { margin-top: 6px; font-size: 12px; }
+  .ann .meta { font-size: 11px; color: var(--muted); }
+  #docNotes { min-height: 120px; font-size: 13px; }
+  @media (max-width: 900px) { .body { grid-template-columns: 1fr; } aside { display: none; } }
+</style>
+</head>
+<body>
+<div class="shell">
+  <div class="bar">
+    <button id="back" class="small" title="Back to library">← Library</button>
+    <div class="ttl" id="title">Loading…</div>
+    <div class="spacer"></div>
+    <span class="small muted" id="pageInfo"></span>
+    <button class="small" id="zoomOut">−</button>
+    <span class="small" id="zoomVal">100%</span>
+    <button class="small" id="zoomIn">+</button>
+    <input id="find" placeholder="Find in PDF…" style="width:180px">
+    <button class="small" id="sysOpen" title="Open in your normal PDF viewer">Open externally</button>
+  </div>
+  <div class="body">
+    <div id="viewer"></div>
+    <aside>
+      <div class="small muted" id="cite"></div>
+      <h2>My notes on this paper</h2>
+      <textarea id="docNotes" placeholder="Summary, key findings, how you'll use it in your thesis… (saves automatically)"></textarea>
+      <div class="small muted" id="notesSaved"></div>
+      <h2>Highlights <span class="muted small" id="annCount"></span></h2>
+      <div class="small muted">Select text in the PDF, then pick a colour.</div>
+      <div id="annList"></div>
+    </aside>
+  </div>
+</div>
+<div id="pop">
+  <span class="sw yellow" data-c="yellow" title="Yellow"></span>
+  <span class="sw green" data-c="green" title="Green"></span>
+  <span class="sw blue" data-c="blue" title="Blue"></span>
+  <span class="sw pink" data-c="pink" title="Pink"></span>
+  <button class="small" id="popCopy">Copy quote</button>
+</div>
+<script src="/library/common.js?v=9"></script>
+<script src="/library/reader.js?v=9"></script>
+</body>
+</html>

@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Reference Finder</title>
+<script>
+  // diagnostics: report startup steps and errors to the local server (Word hides the panel's console)
+  window.__rtlog = m => { try { navigator.sendBeacon("/api/client-log", String(m).slice(0, 1500)); } catch (e) {} };
+  window.addEventListener("error", e => __rtlog("error: " + e.message + " @ " + (e.filename || "") + ":" + (e.lineno || "")));
+  window.addEventListener("unhandledrejection", e => __rtlog("rejection: " + ((e.reason && (e.reason.stack || e.reason.message)) || e.reason)));
+  __rtlog("boot " + navigator.userAgent);
+</script>
+<script src="https://appsforoffice.microsoft.com/lib/1/hosted/office.js"
+        onload="__rtlog('office.js loaded')" onerror="__rtlog('office.js FAILED to load')"></script>
+<link rel="stylesheet" href="/library/style.css?v=9">
+<style>
+  body { padding: 0 12px 12px; font-size: 13px; }
+  .top { position: sticky; top: 0; background: color-mix(in srgb, var(--bg) 88%, transparent); backdrop-filter: blur(10px);
+    padding: 12px 0 10px; z-index: 2; border-bottom: 1px solid var(--line); margin-bottom: 8px; }
+  .phead { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
+  .phead .logo { width: 26px; height: 26px; border-radius: 8px; box-shadow: none; }
+  .phead b { font-family: var(--font-display); font-size: 14px; }
+  #btnAnalyse { justify-content: center; padding: 10px; font-size: 13.5px; }
+  .tools { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 4px; }
+  .tools button { justify-content: center; font-size: 11.5px; padding: 5px 4px; white-space: normal; line-height: 1.2; }
+  .result { padding: 10px 12px; }
+  .section-title { margin-top: 14px; }
+  .sel { max-height: 90px; overflow: auto; font-size: 12px; }
+  .result .score { font-size: 17px; min-width: 44px; }
+  .result .t { font-size: 13px; }
+  details summary { cursor: pointer; font-weight: 600; margin: 6px 0; }
+  .scanitem { padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; margin: 4px 0; background: var(--panel); cursor: pointer; font-size: 12px; }
+  .scanitem:hover { border-color: var(--accent); }
+</style>
+</head>
+<body>
+<div class="top">
+  <div class="phead"><div class="logo" role="img" aria-label="Reference Tracker logo"></div><b>Reference Finder</b><div class="spacer"></div></div>
+  <div class="row">
+    <button class="primary" id="btnAnalyse" style="flex:1">🔎 Find references for selection</button>
+  </div>
+  <div class="row" style="margin-top:8px;flex-wrap:nowrap">
+    <select id="style" style="flex:1;min-width:0" title="Citation style for this document"></select>
+    <select id="scope" style="flex:1;min-width:0" title="Search your whole library or one collection"><option value="">Whole library</option></select>
+  </div>
+  <div class="tools" style="margin-top:8px">
+    <button class="small" id="btnScan" title="Flag sentences that need a citation in a paragraph or chapter">Scan missing citations</button>
+    <button class="small" id="btnBib" title="Insert the reference list at the cursor">Insert bibliography</button>
+    <button class="small" id="btnRefresh" title="Renumber citations and refresh the bibliography">Update citations</button>
+  </div>
+  <div id="msg" class="small muted" style="margin-top:6px"></div>
+</div>
+<div id="selBox" class="card sel hidden"></div>
+<div id="scanOut"></div>
+<div id="out" style="margin-top:8px">
+  <div class="card small">
+    <b>How to use</b>
+    <ol style="padding-left:18px;margin:6px 0">
+      <li>Select one or two sentences in your document.</li>
+      <li>Click <b>Find references for selection</b>.</li>
+      <li>Click <b>Cite here</b> on a result. The citation goes at the end of your selection.</li>
+      <li>Put the cursor where the reference list belongs and click <b>Insert bibliography</b>.</li>
+    </ol>
+    <span class="muted">Selected sentences are sent to Google Gemini for matching. Online search sends only keywords you approve. Your sentences are never changed.</span>
+  </div>
+</div>
+<script src="/library/common.js?v=9"></script>
+<script src="/addin/taskpane.js?v=9"></script>
+</body>
+</html>

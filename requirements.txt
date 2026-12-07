@@ -1,0 +1,10 @@
+fastapi==0.165.2
+uvicorn==0.55.0
+google-genai==3.7.0
+httpx==0.29.0
+numpy==2.5.5
+pymupdf==2.2
+pillow==13.0.0
+cryptography==51.0.1
+pystray==0.19.5
+pywebview==6.2.1

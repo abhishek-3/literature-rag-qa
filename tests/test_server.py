@@ -1,0 +1,379 @@
+"""Server tests. Offline: Gemini is replaced by fakes. Run from the repo root:
+.venv\\Scripts\\python -m unittest discover -s tests
+"""
+import os
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+import numpy as np
+
+# The server reads RT_DATA at import time: point it at a throwaway folder before importing anything.
+_TMP = tempfile.mkdtemp(prefix="rt_test_")
+os.environ["RT_DATA"] = _TMP
+os.environ.pop("GEMINI_API_KEY", None)
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "server"))
+
+import ai  # noqa: E402
+import db  # noqa: E402
+import index  # noqa: E402
+from config import SETTINGS  # noqa: E402
+from google.genai import errors  # noqa: E402
+
+KEY = "test-key-SHOULD-NEVER-APPEAR-1234"
+BASE = f"http://localhost:{SETTINGS['port']}"  # the app refuses any other Host
+
+
+def api_error(code):
+    return errors.APIError(code, {"error": {"code": code, "message": f"fake {code}", "status": "X"}})
+
+
+class FakeModels:
+    def __init__(self):
+        self.embed_calls = []
+
+    def embed_content(self, model, contents, config):
+        self.embed_calls.append(list(contents))
+        rows = [mock.Mock(values=[float(len(t)), 1.0] + [0.0] * (ai.DIM - 2)) for t in contents]
+        return mock.Mock(embeddings=rows)
+
+    def generate_content(self, model, contents, config):
+        return mock.Mock(text='{"ok": true}')
+
+
+class RetryTest(unittest.TestCase):
+    def test_rate_limit_is_retried_then_succeeds(self):
+        calls, waits = [], []
+
+        def call():
+            calls.append(1)
+            if len(calls) < 3:
+                raise api_error(429)
+            return "done"
+
+        self.assertEqual(ai._with_retry(call, sleep=waits.append), "done")
+        self.assertEqual(waits, list(ai.RETRY_WAITS[:2]))
+
+    def test_rate_limit_waits_as_long_as_gemini_asks(self):
+        waits, calls = [], []
+        err = errors.APIError(429, {"error": {"code": 429, "status": "RESOURCE_EXHAUSTED",
+                                              "message": "Quota exceeded. Please retry in 12.5s."}})
+
+        def call():
+            calls.append(1)
+            if len(calls) < 2:
+                raise err
+            return "done"
+
+        ai._with_retry(call, sleep=waits.append)
+        self.assertEqual(waits, [13.5])
+
+    def test_gives_up_after_all_waits(self):
+        def call():
+            raise api_error(503)
+
+        with self.assertRaisesRegex(RuntimeError, "503"):
+            ai._with_retry(call, sleep=lambda s: None)
+
+    def test_bad_request_is_not_retried(self):
+        waits = []
+        with self.assertRaisesRegex(RuntimeError, "400"):
+            ai._with_retry(lambda: (_ for _ in ()).throw(api_error(400)), sleep=waits.append)
+        self.assertEqual(waits, [])
+
+
+class EmbedTest(unittest.TestCase):
+    def setUp(self):
+        self.models = FakeModels()
+        patcher = mock.patch.object(ai, "_client", return_value=mock.Mock(models=self.models))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_batches_and_normalises(self):
+        v = ai.embed(["a" * n for n in range(1, 251)])
+        self.assertEqual(v.shape, (250, ai.DIM))
+        self.assertEqual([len(b) for b in self.models.embed_calls], [100, 100, 50])
+        np.testing.assert_allclose(np.linalg.norm(v, axis=1), 1.0, rtol=1e-5)
+
+    def test_fewer_vectors_than_texts_is_an_error(self):
+        self.models.embed_content = lambda model, contents, config: mock.Mock(
+            embeddings=[mock.Mock(values=[1.0] * ai.DIM)])  # what gemini-embedding-2 does with a list
+        with self.assertRaisesRegex(RuntimeError, "1 vectors for 3 texts"):
+            ai.embed(["a", "b", "c"])
+
+    def test_empty_input_makes_no_call(self):
+        self.assertEqual(ai.embed([]).shape, (0, ai.DIM))
+        self.assertEqual(self.models.embed_calls, [])
+
+    def test_empty_string_is_padded(self):
+        ai.embed([""])
+        self.assertEqual(self.models.embed_calls, [[" "]])
+
+
+class NoKeyTest(unittest.TestCase):
+    def test_no_key_raises_nokey(self):
+        with mock.patch.dict(SETTINGS, {"gemini_api_key": ""}):
+            with self.assertRaises(ai.NoKey):
+                ai.embed(["x"])
+
+
+class ModelTagTest(unittest.TestCase):
+    def setUp(self):
+        db.x("DELETE FROM chunks")
+        db.x("INSERT INTO chunks_fts(chunks_fts) VALUES('delete-all')")
+        db.x("DELETE FROM documents")
+        db.x("DELETE FROM meta")
+        index.REINDEX_NEEDED.clear()
+        self.addCleanup(index.REINDEX_NEEDED.clear)
+
+    def _old_library(self):
+        did = db.x("INSERT INTO documents(key, path, sha1, title, status, has_pdf) VALUES ('k1','p','s1','t','ready',1)")
+        db.insert_chunks(did, [(1, "old text", np.zeros(ai.DIM, dtype=np.float32).tobytes())])
+        return did
+
+    def test_fresh_library_records_current_model(self):
+        index.check_model()
+        self.assertEqual(db.get_meta("embed_model"), ai.EMBED_TAG)
+        self.assertFalse(index.REINDEX_NEEDED.is_set())
+
+    def test_library_from_other_model_blocks_search(self):
+        self._old_library()  # no tag: built by the old local model
+        index.check_model()
+        self.assertTrue(index.REINDEX_NEEDED.is_set())
+        index.READY.set()
+        with self.assertRaises(index.ReindexNeeded):
+            index.INDEX.search(np.zeros(ai.DIM, dtype=np.float32))
+
+    def test_reindex_all_drops_old_vectors_and_queues_papers(self):
+        did = self._old_library()
+        index.check_model()
+        with mock.patch.object(index, "enqueue") as enq:
+            self.assertEqual(index.reindex_all(), 1)
+        enq.assert_called_once_with(did)
+        self.assertIsNone(db.q("SELECT 1 FROM chunks LIMIT 1", one=True))
+        self.assertEqual(db.q("SELECT COUNT(*) n FROM chunks_fts WHERE chunks_fts MATCH 'old'", one=True)["n"], 0)
+        self.assertEqual(db.get_meta("embed_model"), ai.EMBED_TAG)
+        self.assertFalse(index.REINDEX_NEEDED.is_set())
+        self.assertEqual(db.get_doc(did)["status"], "queued")
+
+
+class ApiTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        from fastapi.testclient import TestClient
+        import app
+        cls.client = TestClient(app.app, base_url=BASE)
+
+    def setUp(self):
+        SETTINGS["gemini_api_key"] = ""
+        self.addCleanup(SETTINGS.__setitem__, "gemini_api_key", "")
+
+    def test_key_is_saved_but_never_returned_or_logged(self):
+        r = self.client.post("/api/settings", json={"gemini_api_key": KEY})
+        self.assertNotIn(KEY, r.text)
+        self.assertTrue(r.json()["gemini_key_set"])
+        r = self.client.get("/api/settings")
+        self.assertNotIn(KEY, r.text)
+        self.assertNotIn("gemini_api_key", r.json())
+        self.assertEqual(SETTINGS["gemini_api_key"], KEY)
+        log = Path(_TMP) / "access.log"
+        self.assertNotIn(KEY, log.read_text(encoding="utf-8") if log.exists() else "")
+
+    def test_saving_other_settings_keeps_the_key(self):
+        self.client.post("/api/settings", json={"gemini_api_key": KEY})
+        self.client.post("/api/settings", json={"gemini_api_key": "", "min_score": 60})
+        self.assertEqual(SETTINGS["gemini_api_key"], KEY)
+
+    def test_ai_route_without_key_is_409(self):
+        r = self.client.post("/api/search-local", json={"text": "humidity and MXene"})
+        self.assertEqual(r.status_code, 409)
+        self.assertIn("Gemini API key", r.json()["detail"])
+
+    def test_status_reports_key_without_revealing_it(self):
+        SETTINGS["gemini_api_key"] = KEY
+        r = self.client.get("/api/status")
+        self.assertTrue(r.json()["ai"]["key_set"])
+        self.assertNotIn(KEY, r.text)
+
+
+SOURCES = [
+    {"ref": "Lee et al. 2020", "page": 3, "text": "Response fell at high humidity.", "chunk_id": 1},
+    {"ref": "Kim 2019", "page": 7, "text": "Ti3C2Tx detects NH3 at room temperature.", "chunk_id": 2},
+]
+
+
+class AskTest(unittest.TestCase):
+    def setUp(self):
+        import ask
+        self.ask = ask
+        p = mock.patch.object(ask, "retrieve", return_value=SOURCES)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def _reply(self, text):
+        return mock.patch.object(ai, "chat_text", return_value=text)
+
+    def test_markers_become_paper_and_page(self):
+        with self._reply("Humidity lowers the response [S1]. It senses NH3 [S2, S1]."):
+            r = self.ask.ask("humidity?")
+        self.assertEqual(r["answer"], "Humidity lowers the response [Lee et al. 2020, p. 3]. "
+                                      "It senses NH3 [Kim 2019, p. 7; Lee et al. 2020, p. 3].")
+        self.assertEqual([s["chunk_id"] for s in r["cited"]], [1, 2])
+
+    def test_invalid_marker_is_dropped(self):
+        with self._reply("Claim [S9]. Other claim [S2]."):
+            r = self.ask.ask("q")
+        self.assertEqual(r["answer"], "Claim. Other claim [Kim 2019, p. 7].")
+
+    def test_answer_without_valid_citation_is_refused(self):
+        with self._reply("MXenes are great [S9]."):
+            self.assertEqual(self.ask.ask("q")["answer"], self.ask.NOT_FOUND)
+
+    def test_model_refusal_passes_through(self):
+        with self._reply(self.ask.NOT_FOUND):
+            r = self.ask.ask("q")
+        self.assertEqual((r["answer"], r["cited"]), (self.ask.NOT_FOUND, []))
+
+    def test_one_refusal_is_retried(self):
+        with mock.patch.object(ai, "chat_text", side_effect=[self.ask.NOT_FOUND, "Fine [S1]."]) as m:
+            r = self.ask.ask("q")
+        self.assertEqual(m.call_count, 2)
+        self.assertEqual(r["answer"], "Fine [Lee et al. 2020, p. 3].")
+
+    def test_two_refusals_give_up(self):
+        with mock.patch.object(ai, "chat_text", return_value=self.ask.NOT_FOUND) as m:
+            self.assertEqual(self.ask.ask("q")["answer"], self.ask.NOT_FOUND)
+        self.assertEqual(m.call_count, 2)
+
+    def test_short_ref(self):
+        self.assertEqual(self.ask.short_ref({"authors": [{"family": "Lee"}, {"family": "Park"}], "year": 2020}),
+                         "Lee & Park 2020")
+        self.assertEqual(self.ask.short_ref({"authors": [], "title": "A paper", "year": None}), "A paper")
+
+    def test_api_rejects_empty_question(self):
+        from fastapi.testclient import TestClient
+        import app
+        self.assertEqual(TestClient(app.app, base_url=BASE).post("/api/ask", json={"question": "  "}).status_code, 400)
+
+
+class UploadTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        from fastapi.testclient import TestClient
+        import app
+        cls.app, cls.client = app, TestClient(app.app, base_url=BASE)
+
+    def _post(self, data, name="paper.pdf", result=None):
+        with mock.patch.object(index, "add_paths", return_value=result or {"added": 1}) as m:
+            r = self.client.post("/api/upload", params={"name": name}, content=data)
+        return r, m
+
+    def test_pdf_is_saved_inside_the_upload_folder(self):
+        r, m = self._post(b"%PDF-1.7 test", name="..\\..\\evil name?.pdf")
+        self.assertEqual(r.status_code, 200)
+        saved = Path(m.call_args[0][0][0])
+        self.assertEqual(saved.parent, self.app.UPLOAD_DIR)
+        self.assertEqual(saved.name, "evil name_.pdf")
+        self.assertEqual(saved.read_bytes(), b"%PDF-1.7 test")
+
+    def test_same_name_gets_a_new_file(self):
+        _, a = self._post(b"%PDF-1 a", name="same.pdf")
+        _, b = self._post(b"%PDF-1 b", name="same.pdf")
+        self.assertNotEqual(a.call_args[0][0][0], b.call_args[0][0][0])
+
+    def test_not_a_pdf_is_rejected(self):
+        r, m = self._post(b"MZ\x90\x00 an exe")
+        self.assertEqual(r.status_code, 400)
+        m.assert_not_called()
+
+    def test_too_big_is_rejected(self):
+        with mock.patch.object(self.app, "UPLOAD_MAX", 10):
+            r, m = self._post(b"%PDF-" + b"x" * 20)
+        self.assertEqual(r.status_code, 413)
+        m.assert_not_called()
+
+    def test_duplicate_copy_is_removed(self):
+        r, m = self._post(b"%PDF-1 dup", name="dup.pdf", result={"duplicate": 1})
+        self.assertEqual(r.json(), {"duplicate": 1})
+        self.assertFalse(Path(m.call_args[0][0][0]).exists())
+
+
+class SecurityTest(unittest.TestCase):
+    """Each test fails on the code as inherited."""
+
+    @classmethod
+    def setUpClass(cls):
+        from fastapi.testclient import TestClient
+        import app
+        cls.app, cls.client = app, TestClient(app.app, base_url=BASE)
+
+    def test_other_website_cannot_post(self):
+        r = self.client.post("/api/export", json={"format": "bib"}, headers={"Origin": "https://evil.example"})
+        self.assertEqual(r.status_code, 403)
+
+    def test_own_page_and_non_browser_can_post(self):
+        self.assertEqual(self.client.post("/api/export", json={"format": "bib"}, headers={"Origin": BASE}).status_code, 200)
+        self.assertEqual(self.client.post("/api/export", json={"format": "bib"}).status_code, 200)
+
+    def test_foreign_host_is_refused(self):  # DNS rebinding: evil.example resolving to 127.0.0.1
+        from fastapi.testclient import TestClient
+        r = TestClient(self.app.app, base_url="http://evil.example:8765").get("/api/documents")
+        self.assertEqual(r.status_code, 403)
+
+    def test_export_never_writes_a_client_path(self):
+        target = Path(_TMP) / "pwned.txt"
+        r = self.client.post("/api/export", json={"format": "bib", "path": str(target)})
+        self.assertIn("text", r.json())
+        self.assertFalse(target.exists())
+
+    def test_network_path_is_refused(self):
+        r = self.client.post("/api/add-path", json={"path": r"\\attacker\share"})
+        self.assertEqual(r.status_code, 400)
+
+    def test_bibliography_escapes_initials_and_year(self):
+        import styles
+        html = styles.bib_entry("apa", {"authors": [{"family": "Lee", "given": "<script>"}], "year": "<b>x",
+                                        "title": "T"})
+        self.assertNotIn("<script", html)
+        self.assertNotIn("<b>", html)
+
+    def test_year_is_stored_as_a_number(self):
+        did = db.x("INSERT INTO documents(key, title, authors, has_pdf, status) VALUES ('y1','t','[]',0,'metadata')")
+        db.update_doc(did, year="2021-05-03")
+        self.assertEqual(db.get_doc(did)["year"], 2021)
+        db.update_doc(did, year="<img src=x onerror=alert(1)>")
+        self.assertIsNone(db.get_doc(did)["year"])
+
+    def test_settings_are_type_checked(self):
+        before = dict(SETTINGS)
+        r = self.client.post("/api/settings", json={"use_llm": False, "min_score": "\"><img src=x>"})
+        self.assertEqual(r.status_code, 400)
+        self.assertEqual(SETTINGS["use_llm"], before["use_llm"])  # nothing applied
+        r = self.client.post("/api/settings", json={"online_sources": {"arxiv": True, "<img>": True}})
+        self.assertNotIn("<img>", r.json()["online_sources"])
+        self.assertEqual(self.client.post("/api/settings", json={"default_style": "x"}).status_code, 400)
+
+    def test_bib_import_links_only_pdfs(self):
+        import bibapi
+        exe = Path(_TMP) / "tool.exe"
+        exe.write_bytes(b"MZ")
+        with mock.patch.object(bibapi.bibio, "parse_any", return_value=[{"title": "Exe paper", "files": [str(exe)]}]):
+            r = self.client.post("/api/import", json={"text": "x", "filename": "a.bib"})
+        self.assertEqual(r.json()["pdf_linked"], 0)
+        self.assertIsNone(db.q("SELECT 1 FROM documents WHERE path=?", (str(exe),), one=True))
+
+    def test_open_refuses_non_pdf(self):
+        exe = Path(_TMP) / "tool2.exe"
+        exe.write_bytes(b"MZ")
+        did = db.x("INSERT INTO documents(key, path, title, authors, has_pdf, status) VALUES ('e2',?,'t','[]',1,'ready')",
+                   (str(exe),))
+        with mock.patch.object(self.app.os, "startfile", create=True) as sf:
+            r = self.client.post(f"/api/documents/{did}/open")
+        self.assertEqual(r.status_code, 400)
+        sf.assert_not_called()
+
+
+if __name__ == "__main__":
+    unittest.main()

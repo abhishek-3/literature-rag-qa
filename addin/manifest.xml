@@ -1,0 +1,90 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<OfficeApp xmlns="http://schemas.microsoft.com/office/appforoffice/1.1"
+           xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+           xmlns:bt="http://schemas.microsoft.com/office/officeappbasictypes/1.0"
+           xmlns:ov="http://schemas.microsoft.com/office/taskpaneappversionoverrides"
+           xsi:type="TaskPaneApp">
+  <Id>6d1f3a52-8c0e-4b7a-9f2e-3b5c7d9a1e44</Id>
+  <Version>1.0.2.0</Version>
+  <ProviderName>Reference Tracker (local)</ProviderName>
+  <DefaultLocale>en-US</DefaultLocale>
+  <DisplayName DefaultValue="Reference Finder"/>
+  <Description DefaultValue="Finds references for your sentences from your PDF library and free databases."/>
+  <IconUrl DefaultValue="https://localhost:8765/addin/logo-32.png"/>
+  <HighResolutionIconUrl DefaultValue="https://localhost:8765/addin/logo-80.png"/>
+  <SupportUrl DefaultValue="https://localhost:8765/library/"/>
+  <AppDomains>
+    <AppDomain>https://localhost:8765</AppDomain>
+  </AppDomains>
+  <Hosts>
+    <Host Name="Document"/>
+  </Hosts>
+  <Requirements>
+    <Sets DefaultMinVersion="1.3">
+      <Set Name="WordApi" MinVersion="1.3"/>
+    </Sets>
+  </Requirements>
+  <DefaultSettings>
+    <SourceLocation DefaultValue="https://localhost:8765/addin/taskpane.html"/>
+  </DefaultSettings>
+  <Permissions>ReadWriteDocument</Permissions>
+  <VersionOverrides xmlns="http://schemas.microsoft.com/office/taskpaneappversionoverrides" xsi:type="VersionOverridesV1_0">
+    <Hosts>
+      <Host xsi:type="Document">
+        <DesktopFormFactor>
+          <GetStarted>
+            <Title resid="RT.Title"/>
+            <Description resid="RT.Desc"/>
+            <LearnMoreUrl resid="RT.Library"/>
+          </GetStarted>
+          <ExtensionPoint xsi:type="PrimaryCommandSurface">
+            <OfficeTab id="TabReferences">
+              <Group id="RT.Group">
+                <Label resid="RT.Title"/>
+                <Icon>
+                  <bt:Image size="16" resid="RT.Icon16"/>
+                  <bt:Image size="32" resid="RT.Icon32"/>
+                  <bt:Image size="80" resid="RT.Icon80"/>
+                </Icon>
+                <Control xsi:type="Button" id="RT.Open">
+                  <Label resid="RT.Button"/>
+                  <Supertip>
+                    <Title resid="RT.Button"/>
+                    <Description resid="RT.Desc"/>
+                  </Supertip>
+                  <Icon>
+                    <bt:Image size="16" resid="RT.Icon16"/>
+                    <bt:Image size="32" resid="RT.Icon32"/>
+                    <bt:Image size="80" resid="RT.Icon80"/>
+                  </Icon>
+                  <Action xsi:type="ShowTaskpane">
+                    <TaskpaneId>Office.AutoShowTaskpaneWithDocument</TaskpaneId>
+                    <SourceLocation resid="RT.Pane"/>
+                  </Action>
+                </Control>
+              </Group>
+            </OfficeTab>
+          </ExtensionPoint>
+        </DesktopFormFactor>
+      </Host>
+    </Hosts>
+    <Resources>
+      <bt:Images>
+        <bt:Image id="RT.Icon16" DefaultValue="https://localhost:8765/addin/logo-16.png"/>
+        <bt:Image id="RT.Icon32" DefaultValue="https://localhost:8765/addin/logo-32.png"/>
+        <bt:Image id="RT.Icon80" DefaultValue="https://localhost:8765/addin/logo-80.png"/>
+      </bt:Images>
+      <bt:Urls>
+        <bt:Url id="RT.Pane" DefaultValue="https://localhost:8765/addin/taskpane.html"/>
+        <bt:Url id="RT.Library" DefaultValue="https://localhost:8765/library/"/>
+      </bt:Urls>
+      <bt:ShortStrings>
+        <bt:String id="RT.Title" DefaultValue="Reference Finder"/>
+        <bt:String id="RT.Button" DefaultValue="Find References"/>
+      </bt:ShortStrings>
+      <bt:LongStrings>
+        <bt:String id="RT.Desc" DefaultValue="Select a sentence and find supporting references from your PDF library and free databases."/>
+      </bt:LongStrings>
+    </Resources>
+  </VersionOverrides>
+</OfficeApp>

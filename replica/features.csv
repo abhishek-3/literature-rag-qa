@@ -1,0 +1,31 @@
+feature,area,priority,original,clone,notes
+Add PDFs by folder with watch and rescan,library,must,Zotero+Mendeley,yes,server/index.py add_folder/rescan
+Add PDFs by drag and drop or file picker,library,must,Zotero+Mendeley,partial,file picker and POST /api/upload done and tested; drag and drop onto the window not built
+Automatic metadata from DOI / arXiv,library,must,Zotero+Mendeley,yes,server/metadata.py Crossref + arXiv
+Duplicate detection,library,must,Zotero+Mendeley,yes,SHA-1 of file; duplicate titles on dashboard
+Collections (nested folders),organise,must,Zotero+Mendeley,yes,server/organize.py
+Tags,organise,must,Zotero+Mendeley,yes,server/organize.py
+Notes per paper,organise,should,Zotero+Mendeley,yes,documents.notes
+Full-text search of PDFs,search,must,Zotero+Mendeley,yes,FTS5 + embeddings
+Built-in PDF reader,reader,must,Zotero+Mendeley,yes,web/reader.html (PDF.js)
+Highlights and notes on PDF,reader,must,Zotero+Mendeley,yes,annotations table
+Cite in Word with live citations,word,must,Zotero+Mendeley Cite,yes,addin/ taskpane
+Bibliography that updates,word,must,Zotero+Mendeley Cite,yes,/api/format
+Citation styles,word,must,Zotero (10000+ CSL) / Mendeley,partial,10 styles in server/styles.py; CSL engine is slice 4
+Import BibTeX / RIS,import,must,Zotero+Mendeley,yes,server/bibio.py (this is how a Zotero or Mendeley library comes in)
+Export BibTeX / RIS,import,should,Zotero+Mendeley,yes,server/bibio.py
+Search papers online,discover,should,Mendeley search / Zotero add-by-identifier,yes,OpenAlex + Semantic Scholar + arXiv
+Add online paper to library,discover,should,Zotero+Mendeley,partial,metadata-only stub + PDF request; open-access auto-download is slice 2
+Ask a question and get a cited answer,qa,must,neither (our addition),yes,server/ask.py + Ask tab; citations checked against retrieved passages; tested with fakes and live
+Find references for a sentence with support verdict,qa,must,neither (our addition),yes,server/engine.py
+Works with no local AI install (Gemini),platform,must,n/a,yes,server/ai.py; key stored in settings only; free-tier quota limits in README
+Install from a public repo with one script,platform,must,Zotero+Mendeley installers,partial,setup.bat + pinned requirements + README done; fresh venv installs and passes tests; start.bat not yet run from a fresh clone
+Library backups,platform,should,Zotero,yes,server/dashboard.py
+Save paper from browser (connector),discover,should,Zotero Connector / Mendeley Web Importer,no,slice 3
+Ask from inside Word,word,could,neither,no,slice 4
+Google Docs / LibreOffice plugin,word,could,Zotero,no,not planned
+Cloud sync across devices,sync,could,Zotero+Mendeley,skip,needs accounts and a paid server
+Shared group libraries,sync,could,Zotero+Mendeley,skip,needs accounts and a paid server
+Mobile apps,platform,could,Zotero+Mendeley,skip,out of scope
+Paper recommendations / social network,discover,could,Mendeley,skip,needs Mendeley's user data
+macOS / Linux build,platform,could,Zotero+Mendeley,no,Windows only today (pywebview + Word add-in setup script)

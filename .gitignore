@@ -1,0 +1,15 @@
+.venv/
+__pycache__/
+data/
+build_out/
+*.pdf
+*.log
+*.db
+*.db-shm
+*.db-wal
+*.npy
+.env
+settings.json
+*.crt
+*.key
+*.pem
