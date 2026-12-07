@@ -251,6 +251,11 @@ def _worker():
         try:
             _process(doc_id)
             PROGRESS["done"] += 1
+        except ai.DailyLimit as e:  # not the paper's fault: keep it queued and try again in an hour
+            PROGRESS["last_error"] = f"{e}"
+            db.update_doc(doc_id, status="queued", error="Waiting for Gemini's daily limit to reset.")
+            time.sleep(3600)
+            _q.put(doc_id)
         except Exception as e:
             PROGRESS["failed"] += 1
             PROGRESS["last_error"] = f"{e}"

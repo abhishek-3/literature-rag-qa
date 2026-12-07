@@ -535,12 +535,16 @@ async function runAsk() {
   const question = document.getElementById("askText").value.trim();
   if (!question) return;
   const out = document.getElementById("askOut"), btn = document.getElementById("btnAsk");
-  btn.disabled = true; out.replaceChildren(el("div", "card muted", "Reading your papers…"));
+  btn.disabled = true; out.replaceChildren(el("div", "card muted", "Reading your papers… (a local model can take up to a minute)"));
   try {
     const r = await api("/api/ask", { question, collection_id: document.getElementById("askColl").value || null });
     const card = el("div", "card");
     card.append(el("div", "", r.answer));
     card.firstChild.style.whiteSpace = "pre-wrap";
+    if (r.model && r.model.endsWith("(local)")) {
+      const kw = r.sources.some(s => s.match === "keywords") ? " Passages were found by keyword search." : "";
+      card.append(el("div", "small muted", `Gemini's limit is used up, so ${r.model} answered on this computer.${kw}`));
+    }
     out.replaceChildren(card);
     const used = new Set(r.cited.map(s => s.chunk_id));
     if (r.cited.length) {
@@ -601,6 +605,8 @@ async function loadSettings() {
     <label>Online sources</label><div class="row">${Object.keys(s.online_sources).map(k => `<label><input type="checkbox" data-src="${esc(k)}" ${s.online_sources[k] ? "checked" : ""}> ${esc(k)}</label>`).join("")}</div>
     <label>Fetch metadata by DOI</label><div class="row"><input id="s_fetch_metadata_online" type="checkbox" ${s.fetch_metadata_online ? "checked" : ""}><span class="small muted">sends only your library PDFs' DOIs to Crossref</span></div>
     <label>Research field</label><input id="s_field_hint" value="${esc(s.field_hint)}">
+    <label>Local model when Gemini runs out</label><input id="s_ollama_fallback" type="checkbox" ${s.ollama_fallback ? "checked" : ""} style="justify-self:start" title="Uses Ollama on this computer for answers and verdicts when Gemini's free daily limit is used up">
+    <label>Ollama model</label><input id="s_ollama_model" value="${esc(s.ollama_model)}" title="Install with: ollama pull <name>">
     <label>OpenAlex key</label><input id="s_openalex_api_key" value="${esc(s.openalex_api_key)}" placeholder="optional, free from openalex.org">
     <label>Semantic Scholar key</label><input id="s_s2_api_key" value="${esc(s.s2_api_key)}" placeholder="optional, free; avoids rate limits">`;
   document.getElementById("s_reindex").onclick = async e => {
@@ -622,6 +628,7 @@ document.getElementById("btnSaveSettings").onclick = async () => {
     default_style: g("s_default_style").value, min_score: Math.max(50, +g("s_min_score").value || 50),
     use_llm: g("s_use_llm").checked, online_sources: src,
     fetch_metadata_online: g("s_fetch_metadata_online").checked, field_hint: g("s_field_hint").value,
+    ollama_fallback: g("s_ollama_fallback").checked, ollama_model: g("s_ollama_model").value.trim(),
     openalex_api_key: g("s_openalex_api_key").value.trim(), s2_api_key: g("s_s2_api_key").value.trim(),
   });
   g("savedMsg").textContent = "";

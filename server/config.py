@@ -30,6 +30,9 @@ def launch_command(*args):
 DEFAULTS = {
     "gemini_api_key": "",  # stored only in this settings file on your computer; never sent to the browser
     "use_llm": True,
+    # when Gemini's free quota runs out, answer with this local Ollama model (ollama pull <name>)
+    "ollama_fallback": True,
+    "ollama_model": "qwen3:4b-instruct-2507-q4_K_M",
     "online_sources": {"openalex": True, "semanticscholar": True, "arxiv": True},
     # Online metadata lookup sends only the DOI / arXiv id of your PDFs, never their text.
     "fetch_metadata_online": True,

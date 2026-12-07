@@ -393,5 +393,44 @@ class SecurityTest(unittest.TestCase):
         self.assertEqual(md["year"], 2021)
 
 
+class OllamaFallbackTest(unittest.TestCase):
+    def _gemini_fails(self, exc):
+        return mock.patch.object(ai, "_gemini", side_effect=exc)
+
+    def test_daily_limit_falls_back_to_local_model(self):
+        with self._gemini_fails(ai.DailyLimit("out")), mock.patch.object(ai, "ollama_model", return_value="qwen"),                 mock.patch.object(ai, "_ollama", return_value="local answer") as loc:
+            self.assertEqual(ai.chat_text("sys", "user"), "local answer")
+        self.assertEqual(ai.last_provider(), "qwen (local)")
+        self.assertEqual(loc.call_args.args[0], "qwen")
+
+    def test_json_schema_goes_to_local_model(self):
+        schema = {"type": "object"}
+        with self._gemini_fails(ai.AIError("503")), mock.patch.object(ai, "ollama_model", return_value="qwen"),                 mock.patch.object(ai, "_ollama", return_value='{"a": 1}') as loc:
+            self.assertEqual(ai.chat_json("s", "u", schema), {"a": 1})
+        self.assertIs(loc.call_args.args[4], schema)
+
+    def test_no_local_model_keeps_gemini_error(self):
+        with self._gemini_fails(ai.DailyLimit("out")), mock.patch.object(ai, "ollama_model", return_value=None):
+            with self.assertRaises(ai.DailyLimit):
+                ai.chat_text("s", "u")
+
+    def test_missing_key_is_not_hidden_by_fallback(self):
+        with self._gemini_fails(ai.NoKey("add key")), mock.patch.object(ai, "_ollama") as loc:
+            with self.assertRaises(ai.NoKey):
+                ai.chat_text("s", "u")
+        loc.assert_not_called()
+
+    def test_fallback_can_be_switched_off(self):
+        with mock.patch.dict(SETTINGS, {"ollama_fallback": False}):
+            self.assertIsNone(ai.ollama_model())
+
+    def test_question_without_embeddings_uses_keyword_search(self):
+        import ask
+        import engine
+        with mock.patch.object(ai, "embed", side_effect=ai.DailyLimit("out")),                 mock.patch.object(engine, "candidates", return_value=([], {})) as cand:
+            self.assertEqual(ask.retrieve("humidity"), [])
+        self.assertIsNone(cand.call_args.args[1])
+
+
 if __name__ == "__main__":
     unittest.main()

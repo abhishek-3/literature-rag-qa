@@ -31,7 +31,10 @@ def short_ref(doc) -> str:
 
 def retrieve(question, k=6, allowed=None):
     """Top k passages, at most 2 per paper, best first."""
-    qv = ai.embed([question], "query")[0]
+    try:
+        qv = ai.embed([question], "query")[0]
+    except ai.AIError:  # Gemini embedding quota used up: keyword search still finds passages
+        qv = None
     ranked, rows = engine.candidates(question, qv, max_docs=k, allowed=allowed)
     scored = sorted(((s, cid, did) for did, lst in ranked for cid, s in lst), reverse=True)[:k]
     out, docs = [], {}
@@ -41,7 +44,8 @@ def retrieve(question, k=6, allowed=None):
         if not docs[did]:
             continue
         out.append({"doc": engine.public_doc(docs[did]), "ref": short_ref(docs[did]), "chunk_id": cid,
-                    "page": rows[cid]["page"], "text": rows[cid]["text"], "similarity": engine.sim_pct(s)})
+                    "page": rows[cid]["page"], "text": rows[cid]["text"],
+                    "similarity": engine.sim_pct(s) if qv is not None else None, "match": "meaning" if qv is not None else "keywords"})
     return out
 
 
@@ -84,4 +88,4 @@ def ask(question, allowed=None, k=6):
     text, cited = cite(raw, sources)
     if not cited:  # every answer must cite a retrieved passage
         return {"answer": NOT_FOUND, "cited": [], "sources": sources}
-    return {"answer": text, "cited": cited, "sources": sources}
+    return {"answer": text, "cited": cited, "sources": sources, "model": ai.last_provider()}
