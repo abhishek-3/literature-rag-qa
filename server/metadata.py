@@ -1,5 +1,5 @@
 """Bibliographic metadata: DOI / arXiv detection in the PDF, then Crossref / arXiv lookup.
-Only the identifier (DOI or arXiv id) is sent online, never thesis or PDF text."""
+Only the identifier (DOI or arXiv id) is sent online, never your document or PDF text."""
 import datetime
 import re
 import xml.etree.ElementTree as ET

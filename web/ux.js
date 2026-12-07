@@ -59,9 +59,9 @@
         ${hrow(H.check_details.length, "Details to check", "no DOI found; title/authors taken from the PDF", { kind: "ids", ids: H.check_details, label: "Details to check" }, "warn")}
         ${hrow(H.duplicates.length, "Possible duplicates", "same title appears more than once", { kind: "ids", ids: H.duplicates, label: "Possible duplicates" }, "warn")}
         ${hrow(H.no_pdf.length, "Papers without a PDF", "citable, but not searchable line-by-line", { kind: "nopdf" }, "warn")}</div>
-      <div class="card fade-in"><h2>Cited in your thesis <span class="pill info">${T.cited}</span></h2>
+      <div class="card fade-in"><h2>Cited in your writing <span class="pill info">${T.cited}</span></h2>
         ${D.cited.length ? D.cited.map(d => docLi(d).replace('<div class="ss">', `<div class="ss">cited ${ago(d.last_at)} · `)).join("")
-          : `<p class="small muted">Papers you cite from the Word panel appear here, so you can see what your thesis relies on.</p>`}</div>
+          : `<p class="small muted">Papers you cite from the Word panel appear here, so you can see what your writing relies on.</p>`}</div>
       <div class="card fade-in"><h2>Latest highlights <button class="small ghost" style="margin-left:auto" data-go="notes">All →</button></h2>
         ${D.highlights.length ? D.highlights.map(h => `<div class="li" data-hl="${h.doc_id}" data-page="${h.page}" data-text="${esc((h.text || "").slice(0, 200))}">
             <div class="ico" style="background:${COLORS[h.color] || "#ccc"}33;color:${COLORS[h.color] || "#999"}">❝</div>
