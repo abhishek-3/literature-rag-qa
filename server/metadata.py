@@ -1,5 +1,6 @@
 """Bibliographic metadata: DOI / arXiv detection in the PDF, then Crossref / arXiv lookup.
 Only the identifier (DOI or arXiv id) is sent online, never thesis or PDF text."""
+import datetime
 import re
 import xml.etree.ElementTree as ET
 
@@ -152,11 +153,12 @@ def local_metadata(meta, first_page_dict, text, path):
         for n in re.split(r";|,\s(?=[A-Z][a-z]+\s[A-Z])| and ", meta["author"]):
             if n.strip():
                 authors.append(split_name(n))
-    years = YEAR_RE.findall(text[:4000])
+    now = datetime.date.today().year
+    years = [y for y in YEAR_RE.findall(text[:4000]) if int(y) <= now]  # a future year is a number, not a date
     title = title_from_layout(first_page_dict, meta) or Path(path).stem
     return {
         "title": title, "authors": authors,
-        "year": int(max(set(years), key=years.count)) if years else None,
+        "year": int(max(set(years), key=lambda y: (years.count(y), y))) if years else None,
         "journal": "", "journal_abbrev": "", "volume": "", "issue": "", "pages": "",
         "publisher": "", "doi": "", "url": "", "doc_type": "journal-article",
         "abstract": "", "meta_source": "pdf",

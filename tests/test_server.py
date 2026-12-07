@@ -77,6 +77,14 @@ class RetryTest(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "503"):
             ai._with_retry(call, sleep=lambda s: None)
 
+    def test_daily_limit_fails_at_once(self):
+        waits = []
+        err = errors.APIError(429, {"error": {"code": 429, "status": "RESOURCE_EXHAUSTED",
+                                              "message": "Quota exceeded: embed_content_free_tier_requests per day"}})
+        with self.assertRaises(ai.DailyLimit):
+            ai._with_retry(lambda: (_ for _ in ()).throw(err), sleep=waits.append)
+        self.assertEqual(waits, [])
+
     def test_bad_request_is_not_retried(self):
         waits = []
         with self.assertRaisesRegex(RuntimeError, "400"):
@@ -373,6 +381,16 @@ class SecurityTest(unittest.TestCase):
             r = self.client.post(f"/api/documents/{did}/open")
         self.assertEqual(r.status_code, 400)
         sf.assert_not_called()
+
+
+    def test_lookup_doi_needs_a_doi(self):
+        did = db.x("INSERT INTO documents(key, path, title, authors, has_pdf, status) VALUES ('d9','x.pdf','t','[]',0,'ready')")
+        self.assertEqual(self.client.post(f"/api/documents/{did}/lookup-doi", json={}).status_code, 400)
+
+    def test_future_year_in_pdf_text_is_ignored(self):
+        import metadata
+        md = metadata.local_metadata({}, {}, "Published 2021. Cited by 2045 2045 2045.", "p.pdf")
+        self.assertEqual(md["year"], 2021)
 
 
 if __name__ == "__main__":

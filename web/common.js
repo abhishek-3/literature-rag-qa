@@ -133,7 +133,14 @@ const RT = (() => {
         <button class="small" style="margin-top:6px">Prepare online search</button>
       </div>`;
     const ncBox = root.querySelector(".nc"), libBox = root.querySelector(".lib");
-    const local = await api("/api/search-local", { text, collection_id: opts.collectionId || null });
+    let local;
+    try { local = await api("/api/search-local", { text, collection_id: opts.collectionId || null }); }
+    catch (e) {
+      let msg = e.message; try { msg = JSON.parse(e.message).detail || msg; } catch (_) {}
+      ncBox.remove(); libBox.innerHTML = `<div class="card bad"></div>`; libBox.firstChild.textContent = msg;
+      root.querySelector(".online button").onclick = () => onlineFlow(text, root.querySelector(".online"), opts, minScore);
+      return;
+    }
     const h = local.heuristic;
     const ncHtml = r => `<b>Needs a citation?</b> ${r.needs_citation ? `<span class="pill warn">Yes</span>` : `<span class="pill good">Probably not</span>`}
         <span class="small muted"> ${esc(r.claim_type)} · ${esc(r.reason)} <i>(${esc(r.source || "rules")})</i></span>`;
@@ -167,9 +174,15 @@ const RT = (() => {
       .forEach(c => box.appendChild(c));
   }
 
+  function failure(el, e) {  // show the server's message instead of leaving a spinner
+    let msg = e.message; try { msg = JSON.parse(e.message).detail || msg; } catch (_) {}
+    el.innerHTML = `<div class="card bad"></div>`; el.firstChild.textContent = msg;
+  }
+
   async function onlineFlow(text, box, opts, minScore) {
     box.innerHTML = `<span class="spinner"></span> <span class="small muted">extracting keywords…</span>`;
-    const { query } = await api("/api/online/keywords", { text });
+    let query;
+    try { ({ query } = await api("/api/online/keywords", { text })); } catch (e) { failure(box, e); return; }
     box.innerHTML = `
       <div class="small"><b>Only this will be sent</b> to OpenAlex / Semantic Scholar / arXiv (edit if you like):</div>
       <div class="row" style="margin-top:6px"><input class="q" style="flex:1" value="${esc(query)}"><button class="primary small go">Search</button></div>
@@ -177,7 +190,8 @@ const RT = (() => {
     box.querySelector(".go").onclick = async () => {
       const out = box.querySelector(".out");
       out.innerHTML = `<span class="spinner"></span> <span class="small muted">searching, then comparing abstracts…</span>`;
-      const res = await api("/api/online/search", { text, query: box.querySelector(".q").value });
+      let res;
+      try { res = await api("/api/online/search", { text, query: box.querySelector(".q").value }); } catch (e) { failure(out, e); return; }
       out.innerHTML = "";
       const errs = Object.entries(res.errors || {});
       if (errs.length) out.insertAdjacentHTML("beforeend", `<div class="small muted">Unavailable: ${errs.map(([k]) => k).join(", ")}</div>`);

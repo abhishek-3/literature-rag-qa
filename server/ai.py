@@ -26,6 +26,14 @@ RETRY_WAITS = (2, 5, 15, 30, 60)  # seconds; free-tier quotas reset per minute
 TASK = {"document": "RETRIEVAL_DOCUMENT", "query": "RETRIEVAL_QUERY"}
 
 
+class AIError(RuntimeError):
+    """Gemini failed after retries; the message is safe to show the user."""
+
+
+class DailyLimit(AIError):
+    """The free tier's daily quota is used up; retrying today is pointless."""
+
+
 class NoKey(RuntimeError):
     """No Gemini key configured: AI features are unavailable until one is added."""
 
@@ -61,10 +69,12 @@ def _with_retry(call, sleep=time.sleep):
         try:
             return call()
         except errors.APIError as e:
+            if e.code == 429 and re.search(r"per ?day", str(e), re.I):
+                raise DailyLimit("Gemini's free daily limit is used up. Try again tomorrow, or use a key with billing enabled.") from None
             if e.code not in RETRY_CODES or wait is None:
                 if e.code in (400, 401, 403) and "key" in str(e).lower():
                     raise NoKey("Gemini rejected the API key. Check it in Settings.") from None
-                raise RuntimeError(f"Gemini error {e.code}: {e.message or e.status}") from None
+                raise AIError(f"Gemini error {e.code}: {e.message or e.status}") from None
             hint = _HINT.search(str(e))  # Gemini says when the per-minute quota frees up
             # cap the hint: a daily-quota hint can be hours long; better to fail with a clear error
             sleep(min(max(wait, float(hint.group(1)) + 1), 90) if hint else wait)

@@ -40,6 +40,11 @@ def _needs_user(request, exc):
     return JSONResponse({"detail": str(exc)}, status_code=409)
 
 
+@app.exception_handler(ai.AIError)
+def _ai_failed(request, exc):
+    return JSONResponse({"detail": str(exc)}, status_code=429 if isinstance(exc, ai.DailyLimit) else 502)
+
+
 def _own_hosts():
     ports = {str(SETTINGS["port"])}
     if os.environ.get("RT_HTTP_TEST"):
@@ -220,7 +225,10 @@ def edit_document(doc_id: int, body: dict = Body(...)):
 @app.post("/api/documents/{doc_id}/lookup-doi")
 def lookup_doi(doc_id: int, body: dict = Body(...)):
     import metadata
-    md = metadata.crossref(body["doi"].strip())
+    doi = body.get("doi")
+    if not isinstance(doi, str) or not doi.strip():
+        raise HTTPException(400, "Give a DOI.")
+    md = metadata.crossref(doi.strip())
     if not md:
         raise HTTPException(404, "DOI not found on Crossref")
     db.update_doc(doc_id, **md)
@@ -441,12 +449,15 @@ def get_styles():
 @app.post("/api/format")
 def api_format(body: dict = Body(...)):
     style = body.get("style") or SETTINGS["default_style"]
-    keys = {k for c in body["citations"] for k in c}
+    cits = body.get("citations")
+    if not (isinstance(cits, list) and all(isinstance(c, list) and all(isinstance(k, str) for k in c) for c in cits)):
+        raise HTTPException(400, "citations must be a list of lists of paper keys.")
+    keys = {k for c in cits for k in c}
     docs = {k: db.get_doc_by_key(k) for k in keys}
     docs = {k: v for k, v in docs.items() if v}
     if docs:
         dashboard.log_citations(list(docs))
-    out = styles.render(style, body["citations"], docs)
+    out = styles.render(style, cits, docs)
     out["missing"] = sorted(keys - set(docs))
     out["retracted"] = [k for k, v in docs.items() if v.get("retracted")]
     return out
