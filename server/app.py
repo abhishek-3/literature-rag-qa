@@ -341,34 +341,40 @@ def api_search_local(body: dict = Body(...)):
 
 
 def _ask_args(body):
+    """(question, keyword arguments for ask.ask / ask.ask_stream), or HTTP 400."""
     question = str(body.get("question") or "").strip()
     if not question:
         raise HTTPException(400, "Question is empty.")
     if len(question) > 2000:
         raise HTTPException(400, "Question is too long (2000 characters at most).")
+    raw = body.get("history") or []  # earlier turns of a chat: [{"q": ..., "a": ...}, ...], oldest first
+    if not isinstance(raw, list) or not all(isinstance(t, dict) and isinstance(t.get("q"), str)
+                                            and isinstance(t.get("a"), str) for t in raw):
+        raise HTTPException(400, "history must be a list of {q, a} texts.")
+    history = [(t["q"][:2000], t["a"][:4000]) for t in raw[-ask.HISTORY_TURNS:]]
     if body.get("doc_id") is not None:  # the reader's "Ask this paper"
         try:
-            return question, {int(body["doc_id"])}
+            return question, {"allowed": {int(body["doc_id"])}, "history": history, "one_paper": True}
         except (TypeError, ValueError):
             raise HTTPException(400, "doc_id must be a number.")
     allowed = organize.doc_ids_in_collection(int(body["collection_id"])) if body.get("collection_id") else None
-    return question, allowed
+    return question, {"allowed": allowed, "history": history}
 
 
 @app.post("/api/ask")
 def api_ask(body: dict = Body(...)):
-    question, allowed = _ask_args(body)
-    return ask.ask(question, allowed=allowed)
+    question, scope = _ask_args(body)
+    return ask.ask(question, **scope)
 
 
 @app.post("/api/ask/stream")
 def api_ask_stream(body: dict = Body(...)):
     """ask_stream's events as JSON lines, so a slow local model's answer shows while it is written."""
-    question, allowed = _ask_args(body)
+    question, scope = _ask_args(body)
 
     def lines():
         try:
-            for ev in ask.ask_stream(question, allowed=allowed):
+            for ev in ask.ask_stream(question, **scope):
                 yield json.dumps(ev) + "\n"
         except (ai.AIError, ai.NoKey, index.ReindexNeeded) as e:  # headers are sent: report the error in the stream
             yield json.dumps({"type": "error", "detail": str(e)}) + "\n"

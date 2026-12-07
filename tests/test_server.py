@@ -244,6 +244,34 @@ class AskTest(unittest.TestCase):
             r = self.ask.ask("q")
         self.assertEqual((r["answer"], r["cited"]), (self.ask.NOT_FOUND, []))
 
+    def test_refusal_about_one_paper_names_the_paper(self):
+        with self._reply(self.ask.NOT_FOUND):
+            self.assertEqual(self.ask.ask("q", allowed={7}, one_paper=True)["answer"], self.ask.PAPER_NOT_FOUND)
+            # a collection that happens to hold one paper is still "your library"
+            self.assertEqual(self.ask.ask("q", allowed={7})["answer"], self.ask.NOT_FOUND)
+
+    def test_follow_up_sees_earlier_turns(self):
+        with self._reply("At 80% it is 0.74% [S1].") as chat:
+            r = self.ask.ask("and at 80%?", history=[("How does humidity change the response?", "It drops [Lee 2020, p. 3].")])
+        self.assertEqual(self.ask.retrieve.call_args.args[0], "How does humidity change the response? and at 80%?")
+        prompt = chat.call_args.args[1]
+        # the earlier answer's own citation is dropped, so the model keeps using [Sn] labels
+        self.assertIn("Q: How does humidity change the response?\nA: It drops.\n", prompt)
+        self.assertNotIn("Lee 2020, p. 3", prompt)
+        self.assertTrue(prompt.rstrip().endswith("Question: and at 80%?"))
+        self.assertTrue(r["cited"])
+
+    def test_api_passes_history_and_rejects_bad_history(self):
+        from fastapi.testclient import TestClient
+        import app
+        c = TestClient(app.app, base_url=BASE)
+        with mock.patch.object(self.ask, "ask", return_value={"answer": "x"}) as ask:
+            turns = [{"q": f"q{i}", "a": f"a{i}"} for i in range(6)]
+            self.assertEqual(c.post("/api/ask", json={"question": "q", "history": turns}).status_code, 200)
+        self.assertEqual(ask.call_args.kwargs["history"], [(f"q{i}", f"a{i}") for i in range(2, 6)])
+        for bad in ("text", [{"q": "x"}], [["q", "a"]], [{"q": 1, "a": "a"}]):
+            self.assertEqual(c.post("/api/ask", json={"question": "q", "history": bad}).status_code, 400, bad)
+
     def test_one_refusal_is_retried(self):
         with mock.patch.object(ai, "chat_stream", side_effect=[iter([self.ask.NOT_FOUND]), iter(["Fine ", "[S1]."])]) as m:
             r = self.ask.ask("q")
@@ -286,7 +314,7 @@ class AskTest(unittest.TestCase):
         c = TestClient(app.app, base_url=BASE)
         with mock.patch.object(self.ask, "ask", return_value={"answer": "x"}) as ask:
             self.assertEqual(c.post("/api/ask", json={"question": "q", "doc_id": 7}).status_code, 200)
-        self.assertEqual(ask.call_args.kwargs["allowed"], {7})
+        self.assertEqual((ask.call_args.kwargs["allowed"], ask.call_args.kwargs["one_paper"]), ({7}, True))
         self.assertEqual(c.post("/api/ask", json={"question": "q", "doc_id": "seven"}).status_code, 400)
 
 
@@ -486,10 +514,13 @@ class OllamaFallbackTest(unittest.TestCase):
                 mock.patch.object(engine, "candidates", return_value=(hits, rows)) as cand, \
                 mock.patch.object(ask.db, "q", return_value=head), \
                 mock.patch.object(ask.db, "get_doc", return_value={"id": 7, "title": "T", "authors": [], "year": 2020}):
-            out = ask.retrieve("What is the main finding?", k=6, allowed={7})
-        self.assertEqual(cand.call_args.kwargs["per_doc"], 6)
+            out = ask.retrieve("What is the main finding?", k=6, allowed={7}, one_paper=True)
+            plain = ask.retrieve("What is the main finding?", k=6, allowed={7})  # Ask tab, one-paper collection
+        self.assertEqual(cand.call_args_list[0].kwargs["per_doc"], 6)
         self.assertEqual([s["chunk_id"] for s in out], [1, 2, 30, 31])
         self.assertEqual([s["match"] for s in out], ["opening", "opening", "keywords", "keywords"])
+        self.assertEqual(cand.call_args.kwargs["per_doc"], 2)
+        self.assertNotIn("opening", [s["match"] for s in plain])
 
     def test_find_references_without_embeddings_uses_shared_words(self):
         import engine

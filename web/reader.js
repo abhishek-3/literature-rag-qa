@@ -245,6 +245,9 @@ for (const q of STARTERS) {
   b.className = "small"; b.textContent = q; b.onclick = () => askPaper(q);
   document.getElementById("askChips").append(b);
 }
+const HISTORY = [];  // this conversation's {q, a} turns, sent with each question so follow-ups are understood
+const askClear = document.getElementById("askClear");
+askClear.onclick = () => { HISTORY.length = 0; askLog.replaceChildren(); askClear.hidden = true; askQ.focus(); };
 askGo.onclick = () => askPaper(askQ.value);
 askQ.onkeydown = e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); askPaper(askQ.value); } };
 
@@ -259,15 +262,18 @@ async function goToPage(page, text) {
 async function askPaper(question) {
   question = question.trim();
   if (!question || askGo.disabled) return;
-  askQ.value = ""; askGo.disabled = true;
+  askQ.value = ""; askGo.disabled = askClear.disabled = true;  // New chat mid-answer would mix two conversations
   const turn = document.createElement("div"), q = document.createElement("div"), out = document.createElement("div");
   turn.className = "qa"; q.className = "q"; q.textContent = question;
   out.className = "a muted"; out.textContent = "Reading this paper…";
   turn.append(q, out); askLog.append(turn); turn.scrollIntoView({ block: "nearest" });
   try {
-    const r = await RT.askStream({ question, doc_id: DOC_ID }, out);
+    if (!Number.isInteger(DOC_ID) || DOC_ID < 1) throw new Error("This reader was opened without a paper.");
+    const r = await RT.askStream({ question, doc_id: DOC_ID, history: HISTORY.slice(-4) }, out);
     const a = document.createElement("div"); a.className = "a"; a.textContent = r.answer;
     out.replaceWith(a);
+    document.getElementById("askLive").textContent = r.answer;
+    HISTORY.push({ q: question, a: r.answer }); askClear.hidden = false;
     if (r.model && r.model.endsWith("(local)")) {
       const n = document.createElement("div"); n.className = "small muted";
       n.textContent = `Gemini's limit is used up, so ${r.model} answered on this computer.`;
@@ -289,5 +295,6 @@ async function askPaper(question) {
   } catch (e) {
     let msg = e.message; try { msg = JSON.parse(e.message).detail || msg; } catch (_) {}
     out.className = "a bad"; out.textContent = msg;
-  } finally { askGo.disabled = false; }
+    document.getElementById("askLive").textContent = msg;
+  } finally { askGo.disabled = askClear.disabled = false; }
 }

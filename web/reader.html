@@ -41,6 +41,8 @@
   .qa .a { white-space: pre-wrap; }
   .qa .a.bad { color: var(--bad); }
   .qa .pages button { margin: 4px 4px 0 0; }
+  #askClear[hidden] { display: none; }  /* style.css gives buttons a display, which beats [hidden] */
+  .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
   @media (max-width: 900px) { .body { grid-template-columns: 1fr; } aside { display: none; } }
 </style>
 </head>
@@ -63,11 +65,14 @@
       <div class="small muted" id="cite"></div>
       <h2>Ask this paper</h2>
       <div id="askChips"></div>
-      <div id="askLog" aria-live="polite"></div>
+      <div id="askLog"></div>
+      <!-- the log streams piece by piece; screen readers hear only each finished answer, from here -->
+      <div id="askLive" class="sr-only" aria-live="polite"></div>
       <div class="row" style="margin-top:6px">
         <textarea id="askQ" rows="2" style="flex:1" placeholder="Ask anything about this paper… (Enter to send)" aria-label="Question about this paper"></textarea>
         <button class="primary small" id="askGo">Ask</button>
       </div>
+      <button class="small" id="askClear" hidden title="Forget this conversation; the next question starts fresh">New chat</button>
       <h2>My notes on this paper</h2>
       <textarea id="docNotes" placeholder="Summary, key findings, how you'll use it in your writing… (saves automatically)"></textarea>
       <div class="small muted" id="notesSaved"></div>
@@ -85,6 +90,6 @@
   <button class="small" id="popCopy">Copy quote</button>
 </div>
 <script src="/library/common.js?v=10"></script>
-<script src="/library/reader.js?v=10"></script>
+<script src="/library/reader.js?v=14"></script>
 </body>
 </html>
