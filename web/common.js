@@ -58,7 +58,7 @@ const RT = (() => {
         </div>
         <div style="text-align:right">
           <div class="score ${scoreClass(item.similarity)}" title="Usable score">${Math.round(item.similarity)}%</div>
-          <div class="small muted label">similarity</div>
+          <div class="small muted label">${item.match === "keywords" ? "word match" : "similarity"}</div>
         </div>
       </div>
       <blockquote class="ev">${esc(item.evidence)}</blockquote>

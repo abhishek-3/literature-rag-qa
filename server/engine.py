@@ -122,7 +122,10 @@ def candidates(text: str, qv, max_docs=8, allowed=None):
 
 def local_search(text: str, max_docs=8, allowed=None):
     """allowed: optional set of doc ids (e.g. one collection) to search within."""
-    qv = ai.embed([text], "query")[0]
+    try:
+        qv = ai.embed([text], "query")[0]
+    except ai.AIError:  # Gemini out (e.g. daily limit): find by shared words, like Ask does
+        qv = None
     ranked, rows = candidates(text, qv, max_docs, allowed)
     if not ranked:
         return []
@@ -134,15 +137,28 @@ def local_search(text: str, max_docs=8, allowed=None):
             for sent in textutil.split_sentences(rows[cid]["text"]):
                 if len(sent) > 25:
                     sent_rows.append((did, cid, sent))
-    sv = ai.embed([s for _, _, s in sent_rows], "document") if sent_rows else np.zeros((0, 768))
+    sv = None
+    if qv is not None and sent_rows:
+        try:
+            sv = ai.embed([s for _, _, s in sent_rows], "document")
+        except ai.AIError:
+            qv = None
+    qwords = {w for w in textutil.words(text) if len(w) > 3}
     best = {}
-    for (did, cid, sent), vec in zip(sent_rows, sv):
-        cos = float(vec @ qv)
+    for i, (did, cid, sent) in enumerate(sent_rows):
         verb = textutil.verbatim_ratio(text, sent)
-        # verbatim overlap lifts the score along the calibrated scale (0% at its floor, 100% at its top)
-        score = max(cos, _CAL_X[0] + (_CAL_X[-1] - _CAL_X[0]) * verb / 100) if verb >= 50 else cos
+        if qv is not None:
+            cos = float(sv[i] @ qv)
+            # verbatim overlap lifts the score along the calibrated scale (0% at its floor, 100% at its top)
+            score = max(cos, _CAL_X[0] + (_CAL_X[-1] - _CAL_X[0]) * verb / 100) if verb >= 50 else cos
+            pct = None
+        else:  # keyword mode: share of the sentence's content words found in the passage sentence
+            cos = None
+            shared = qwords & set(textutil.words(sent))
+            pct = round(max(100.0 * len(shared) / max(len(qwords), 1), verb), 1)
+            score = pct
         if did not in best or score > best[did]["_score"]:
-            best[did] = {"_score": score, "cos": cos, "chunk_id": cid, "sentence": sent, "verbatim": verb}
+            best[did] = {"_score": score, "pct": pct, "chunk_id": cid, "sentence": sent, "verbatim": verb}
 
     out = []
     for did, b in best.items():
@@ -157,7 +173,8 @@ def local_search(text: str, max_docs=8, allowed=None):
             "page": ch["page"],
             "evidence": b["sentence"],
             "context": ch["text"],
-            "similarity": sim_pct(b["_score"]),
+            "similarity": b["pct"] if b["pct"] is not None else sim_pct(b["_score"]),
+            "match": "keywords" if b["pct"] is not None else "meaning",
             "verbatim": b["verbatim"],
         })
     out.sort(key=lambda r: -r["similarity"])

@@ -466,6 +466,20 @@ class OllamaFallbackTest(unittest.TestCase):
             self.assertEqual(ask.retrieve("humidity"), [])
         self.assertIsNone(cand.call_args.args[1])
 
+    def test_find_references_without_embeddings_uses_shared_words(self):
+        import engine
+        passage = "Unrelated opening sentence about something else entirely. Humidity strongly lowers the sensor response of MXene films."
+        rows = {10: {"text": passage, "page": 3}}
+        with mock.patch.object(ai, "embed", side_effect=ai.DailyLimit("out")), \
+                mock.patch.object(engine, "candidates", return_value=([(1, [(10, 0.5)])], rows)) as cand, \
+                mock.patch.object(engine.db, "get_doc", return_value={"id": 1, "title": "T"}):
+            out = engine.local_search("Humidity lowers the response of MXene sensor films.")
+        self.assertIsNone(cand.call_args.args[1])
+        self.assertEqual(out[0]["match"], "keywords")
+        self.assertEqual(out[0]["page"], 3)
+        self.assertIn("Humidity", out[0]["evidence"])
+        self.assertGreaterEqual(out[0]["similarity"], 30)
+
 
 if __name__ == "__main__":
     unittest.main()

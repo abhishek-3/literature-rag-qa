@@ -32,7 +32,7 @@ Look-ups by DOI or arXiv id go to Crossref, OpenAlex, Semantic Scholar and arXiv
 The free Gemini tier allows a limited number of requests a day. When Gemini refuses because that limit is used up, or keeps failing after retries, the app switches on its own to a model running on your computer through Ollama, if Ollama is running and has the model installed:
 
 - **Answers and verdicts** (Ask, "needs a citation?", support verdicts) come from the local model. The Ask tab says when this happened. The answer is written on your computer.
-- **Search:** your library was indexed with Gemini embeddings, and vectors from two models cannot be mixed. So when the embedding limit is used up, Ask finds passages by keyword search instead, and Find references (which needs meaning-based matching) shows a message until the limit resets.
+- **Search:** your library was indexed with Gemini embeddings, and vectors from two models cannot be mixed. So when the embedding limit is used up, Ask and Find references both find passages by keyword search instead. Find then shows a "word match" score rather than a similarity score, and it can miss passages that say the same thing in other words. Citing, the bibliography and citation updates never need Gemini.
 - **Indexing** new PDFs pauses and resumes on its own once the limit resets. Ollama is not used for indexing.
 
 Turn this off, or pick another model, in **Settings** ("Local model when Gemini runs out", "Ollama model").
