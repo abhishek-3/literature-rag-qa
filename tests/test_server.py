@@ -221,7 +221,7 @@ class AskTest(unittest.TestCase):
         self.addCleanup(p.stop)
 
     def _reply(self, text):
-        return mock.patch.object(ai, "chat_text", return_value=text)
+        return mock.patch.object(ai, "chat_stream", side_effect=lambda *a, **k: iter([text]))
 
     def test_markers_become_paper_and_page(self):
         with self._reply("Humidity lowers the response [S1]. It senses NH3 [S2, S1]."):
@@ -245,15 +245,30 @@ class AskTest(unittest.TestCase):
         self.assertEqual((r["answer"], r["cited"]), (self.ask.NOT_FOUND, []))
 
     def test_one_refusal_is_retried(self):
-        with mock.patch.object(ai, "chat_text", side_effect=[self.ask.NOT_FOUND, "Fine [S1]."]) as m:
+        with mock.patch.object(ai, "chat_stream", side_effect=[iter([self.ask.NOT_FOUND]), iter(["Fine ", "[S1]."])]) as m:
             r = self.ask.ask("q")
         self.assertEqual(m.call_count, 2)
         self.assertEqual(r["answer"], "Fine [Lee et al. 2020, p. 3].")
 
     def test_two_refusals_give_up(self):
-        with mock.patch.object(ai, "chat_text", return_value=self.ask.NOT_FOUND) as m:
+        with mock.patch.object(ai, "chat_stream", side_effect=lambda *a, **k: iter([self.ask.NOT_FOUND])) as m:
             self.assertEqual(self.ask.ask("q")["answer"], self.ask.NOT_FOUND)
         self.assertEqual(m.call_count, 2)
+
+    def test_stream_sends_pieces_then_checked_answer(self):
+        with mock.patch.object(ai, "chat_stream", side_effect=[iter([self.ask.NOT_FOUND]), iter(["Fine ", "[S1]."])]):
+            evs = list(self.ask.ask_stream("q"))
+        self.assertEqual([e["type"] for e in evs], ["sources", "delta", "reset", "delta", "delta", "done"])
+        self.assertEqual(evs[-1]["answer"], "Fine [Lee et al. 2020, p. 3].")
+
+    def test_stream_endpoint_reports_errors_in_stream(self):
+        import json
+        from fastapi.testclient import TestClient
+        import app
+        with mock.patch.object(ai, "chat_stream", side_effect=ai.DailyLimit("limit used up")):
+            r = TestClient(app.app, base_url=BASE).post("/api/ask/stream", json={"question": "q"})
+        evs = [json.loads(line) for line in r.text.splitlines()]
+        self.assertEqual((r.status_code, evs[-1]), (200, {"type": "error", "detail": "limit used up"}))
 
     def test_short_ref(self):
         self.assertEqual(self.ask.short_ref({"authors": [{"family": "Lee"}, {"family": "Park"}], "year": 2020}),
@@ -398,14 +413,14 @@ class OllamaFallbackTest(unittest.TestCase):
         return mock.patch.object(ai, "_gemini", side_effect=exc)
 
     def test_daily_limit_falls_back_to_local_model(self):
-        with self._gemini_fails(ai.DailyLimit("out")), mock.patch.object(ai, "ollama_model", return_value="qwen"),                 mock.patch.object(ai, "_ollama", return_value="local answer") as loc:
+        with self._gemini_fails(ai.DailyLimit("out")), mock.patch.object(ai, "ollama_model", return_value="qwen"),                 mock.patch.object(ai, "_ollama_stream", return_value=iter(["local ", "answer"])) as loc:
             self.assertEqual(ai.chat_text("sys", "user"), "local answer")
         self.assertEqual(ai.last_provider(), "qwen (local)")
         self.assertEqual(loc.call_args.args[0], "qwen")
 
     def test_json_schema_goes_to_local_model(self):
         schema = {"type": "object"}
-        with self._gemini_fails(ai.AIError("503")), mock.patch.object(ai, "ollama_model", return_value="qwen"),                 mock.patch.object(ai, "_ollama", return_value='{"a": 1}') as loc:
+        with self._gemini_fails(ai.AIError("503")), mock.patch.object(ai, "ollama_model", return_value="qwen"),                 mock.patch.object(ai, "_ollama_stream", return_value=iter(['{"a": 1}'])) as loc:
             self.assertEqual(ai.chat_json("s", "u", schema), {"a": 1})
         self.assertIs(loc.call_args.args[4], schema)
 
@@ -415,10 +430,30 @@ class OllamaFallbackTest(unittest.TestCase):
                 ai.chat_text("s", "u")
 
     def test_missing_key_is_not_hidden_by_fallback(self):
-        with self._gemini_fails(ai.NoKey("add key")), mock.patch.object(ai, "_ollama") as loc:
+        with self._gemini_fails(ai.NoKey("add key")), mock.patch.object(ai, "_ollama_stream") as loc:
             with self.assertRaises(ai.NoKey):
                 ai.chat_text("s", "u")
         loc.assert_not_called()
+
+    def test_local_model_retries_without_full_gpu(self):
+        calls = []
+
+        class Resp:
+            def __init__(self, ok): self.ok = ok
+            def __enter__(self): return self
+            def __exit__(self, *a): return False
+            def raise_for_status(self):
+                if not self.ok:
+                    raise RuntimeError("out of GPU memory")
+            def iter_lines(self): return iter(['{"message": {"content": "hi"}}', '{"done": true}'])
+
+        def fake_stream(method, url, json, timeout):
+            calls.append(dict(json["options"]))
+            return Resp(ok="num_gpu" not in json["options"])
+        import httpx
+        with mock.patch.object(httpx, "stream", side_effect=fake_stream):
+            self.assertEqual(ai._ollama("m", "s", "u", 100), "hi")
+        self.assertEqual([c.get("num_gpu") for c in calls], [99, None])
 
     def test_fallback_can_be_switched_off(self):
         with mock.patch.dict(SETTINGS, {"ollama_fallback": False}):

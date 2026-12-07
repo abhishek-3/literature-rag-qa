@@ -37,15 +37,18 @@ The free Gemini tier allows a limited number of requests a day. When Gemini refu
 
 Turn this off, or pick another model, in **Settings** ("Local model when Gemini runs out", "Ollama model").
 
-Measured on a laptop with an Intel Core i7-1360P, 32 GB RAM and no usable GPU, answering from 6 passages (about 900 tokens of input):
+The app loads the whole model onto the graphics card when it can (Ollama's default leaves part of it on the CPU, which was about 3 times slower in our tests), keeps it loaded for 30 minutes, starts loading it as soon as Gemini runs out, and shows the answer while it is being written.
 
-| Model | First answer (model loading) | Later answers | Output speed |
-|---|---|---|---|
-| Gemini (online) | 2–5 s | 2–5 s | n/a |
-| `qwen3:4b-instruct-2507-q4_K_M` (default, 2.5 GB) | about 20–50 s | about 10–15 s | about 13 tokens/s |
-| `qwen3:8b` (5.2 GB) | about 65 s | about 45 s | about 6 tokens/s |
+Measured on a laptop with an Intel Core i7-1360P, Intel Arc A370M graphics (4 GB) and 32 GB RAM, answering from 6 passages (about 900 tokens of input):
 
-On our test library the 4B model answered 3 questions correctly with page citations and refused an off-topic one, but small local models refuse or miss more often than Gemini. A computer with a supported GPU is much faster.
+| Setup | First words appear | Full answer |
+|---|---|---|
+| Gemini (online) | 2–5 s | 2–5 s |
+| `qwen3:4b-instruct-2507-q4_K_M`, model already loaded | 2–5 s | 6–13 s |
+| same, first question (model loading) | about 12 s | about 16 s |
+| same model on the CPU only, for comparison | 4–27 s | 6–48 s |
+
+On our test library the local model answered the questions it could find passages for, with page citations, and refused an off-topic one. Small local models still miss more often than Gemini, and keyword search finds fewer passages than meaning-based search. We tried `qwen3:1.7b` too: it is faster but cited a passage for a fact the passage did not contain, so it is not recommended. A computer without a usable GPU will be closer to the CPU-only row.
 
 ## Limits
 

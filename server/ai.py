@@ -77,6 +77,7 @@ def _with_retry(call, sleep=time.sleep):
             return call()
         except errors.APIError as e:
             if e.code == 429 and re.search(r"per ?day", str(e), re.I):
+                preload()  # answers will come from the local model: start loading it now
                 raise DailyLimit("Gemini's free daily limit is used up. Try again tomorrow, or use a key with billing enabled.") from None
             if e.code not in RETRY_CODES or wait is None:
                 if e.code in (400, 401, 403) and "key" in str(e).lower():
@@ -130,31 +131,89 @@ def ollama_model():
     return name if (name in have or f"{name}:latest" in have) else None
 
 
-def _ollama(model, system, user, max_tokens, schema=None):
+KEEP_LOADED = "30m"  # a cold load costs 10-17 s; keep the model in memory between questions
+ALL_ON_GPU = {"num_gpu": 99}  # Ollama's default split left 26% on the CPU: about 3x slower on an Intel Arc A370M
+# preload and answers must load the model with the same settings, or Ollama reloads it for every question
+LOAD_OPTIONS = {"num_ctx": 8192, **ALL_ON_GPU}
+_preloading = threading.Lock()
+
+
+def preload():
+    """Load the fallback model in the background so the first local answer does not wait for it."""
+    def run():
+        import httpx
+        with _preloading:
+            model = ollama_model()
+            if model:
+                try:
+                    httpx.post(f"{OLLAMA_URL}/api/generate", timeout=120,
+                               json={"model": model, "keep_alive": KEEP_LOADED, "options": LOAD_OPTIONS})
+                except Exception:
+                    pass  # the real request will load it, or report the error
+    if not _preloading.locked():
+        threading.Thread(target=run, daemon=True).start()
+
+
+def _ollama_stream(model, system, user, max_tokens, schema=None):
+    """Yield the local model's answer piece by piece."""
     import httpx
-    body = {"model": model, "stream": False, "think": False, "keep_alive": "10m",
+    body = {"model": model, "stream": True, "think": False, "keep_alive": KEEP_LOADED,
             "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
-            "options": {"temperature": 0, "num_predict": max(max_tokens, 256) * 2, "num_ctx": 8192}}
+            "options": {"temperature": 0, "num_predict": max(max_tokens, 256) * 2, **LOAD_OPTIONS}}
     if schema:
         body["format"] = schema  # Ollama constrains the output to this JSON schema
-    try:  # a cold start on a laptop CPU takes ~20 s; a long answer up to a few minutes
-        r = httpx.post(f"{OLLAMA_URL}/api/chat", json=body, timeout=300)
-        r.raise_for_status()
-    except Exception as e:
-        raise AIError(f"The local model ({model}) failed: {e}") from None
-    return (r.json().get("message") or {}).get("content", "")
+    for gpu in (ALL_ON_GPU, {}):  # whole model on the GPU; if that fails (too little GPU memory), Ollama's own split
+        body["options"].update(gpu)
+        started = False
+        try:  # loading takes 10-20 s; a long answer on a CPU up to a few minutes
+            with httpx.stream("POST", f"{OLLAMA_URL}/api/chat", json=body, timeout=300) as r:
+                r.raise_for_status()
+                for line in r.iter_lines():
+                    d = json.loads(line) if line else {}
+                    if d.get("error"):
+                        raise RuntimeError(d["error"])
+                    piece = (d.get("message") or {}).get("content", "")
+                    if piece:
+                        started = True
+                        yield piece
+            return
+        except Exception as e:
+            if started or not gpu:  # half an answer cannot be retried cleanly
+                raise AIError(f"The local model ({model}) failed: {e}") from None
+            body["options"].pop("num_gpu", None)
 
 
-def _generate(system, user, max_tokens, schema=None):
-    """Gemini first; the local Ollama model when Gemini is out of quota or failing."""
+def _ollama(model, system, user, max_tokens, schema=None):
+    return "".join(_ollama_stream(model, system, user, max_tokens, schema))
+
+
+def _stream(system, user, max_tokens, schema=None, meta=None):
+    """Gemini first (whole answer at once); the local Ollama model, streamed, when Gemini is out of quota or failing.
+    meta["provider"] is set to the model that answers."""
+    meta = {} if meta is None else meta
     try:
-        text, _local.provider = _gemini(system, user, max_tokens, schema), LLM_MODEL
+        text = _gemini(system, user, max_tokens, schema)
+        meta["provider"] = LLM_MODEL
     except AIError:  # includes DailyLimit; a missing or rejected key (NoKey) is the user's to fix
         model = ollama_model()
         if not model:
             raise
-        text, _local.provider = _ollama(model, system, user, max_tokens, schema), f"{model} (local)"
+        meta["provider"] = f"{model} (local)"
+        yield from _ollama_stream(model, system, user, max_tokens, schema)
+        return
+    yield text
+
+
+def _generate(system, user, max_tokens, schema=None):
+    meta = {}
+    text = "".join(_stream(system, user, max_tokens, schema, meta))
+    _local.provider = meta.get("provider", LLM_MODEL)
     return text
+
+
+def chat_stream(system: str, user: str, max_tokens=600, meta=None):
+    """Like chat_text, but yields the answer as it is written (local model only; Gemini arrives whole)."""
+    return _stream(system, user, max_tokens, None, meta)
 
 
 def last_provider() -> str:

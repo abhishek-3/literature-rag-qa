@@ -69,23 +69,44 @@ def cite(text, sources):
     return MARKER.sub(swap, text).strip(), used
 
 
-def ask(question, allowed=None, k=6):
-    """{'answer', 'cited', 'sources'}. allowed: optional set of doc ids (one collection)."""
+def ask_stream(question, allowed=None, k=6):
+    """Events: {"type": "sources"}, then {"type": "delta", "text"} pieces as the model writes (raw [Sn] markers),
+    {"type": "reset"} before a retry, and last {"type": "done", "answer", "cited", "sources", "model"}.
+    The final answer is checked and cited; it replaces the streamed text. allowed: optional set of doc ids."""
     question = (question or "").strip()
     if not question:
         raise ValueError("Question is empty.")
     sources = retrieve(question, k, allowed)
+    yield {"type": "sources", "sources": sources}
+    refused = {"type": "done", "answer": NOT_FOUND, "cited": [], "sources": sources}
     if not sources:
-        return {"answer": NOT_FOUND, "cited": [], "sources": []}
+        yield refused
+        return
     passages = "\n\n".join(f"[S{n}] ({s['ref']}, page {s['page']})\n{s['text']}" for n, s in enumerate(sources, 1))
     prompt = f"Passages:\n{passages}\n\nQuestion: {question}"
-    for _ in range(2):  # Gemini sometimes refuses a question the passages answer, even at temperature 0: one retry
-        raw = ai.chat_text(SYSTEM, prompt, max_tokens=800)
+    meta = {}
+    for attempt in range(2):  # models sometimes refuse a question the passages answer, even at temperature 0: one retry
+        if attempt:
+            yield {"type": "reset"}
+        raw = ""
+        for piece in ai.chat_stream(SYSTEM, prompt, max_tokens=800, meta=meta):
+            raw += piece
+            yield {"type": "delta", "text": piece}
+        raw = raw.strip()
         if raw and not raw.startswith(NOT_FOUND.rstrip(".")):
             break
     else:
-        return {"answer": NOT_FOUND, "cited": [], "sources": sources}
+        yield refused
+        return
     text, cited = cite(raw, sources)
     if not cited:  # every answer must cite a retrieved passage
-        return {"answer": NOT_FOUND, "cited": [], "sources": sources}
-    return {"answer": text, "cited": cited, "sources": sources, "model": ai.last_provider()}
+        yield refused
+        return
+    yield {"type": "done", "answer": text, "cited": cited, "sources": sources, "model": meta.get("provider")}
+
+
+def ask(question, allowed=None, k=6):
+    """{'answer', 'cited', 'sources', 'model'}: ask_stream's final result."""
+    for ev in ask_stream(question, allowed, k):
+        pass
+    return {key: v for key, v in ev.items() if key != "type"}

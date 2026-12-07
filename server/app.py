@@ -1,6 +1,8 @@
 """Reference Tracker local server: https://localhost:8765
 Serves the Library app (/), the Word add-in (/addin/) and the JSON API (/api/...).
 Listens on 127.0.0.1 only, so nothing on your network or the internet can reach it."""
+import json
+import logging
 import os
 import re
 import sys
@@ -11,7 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import uvicorn
 from fastapi import Body, FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
 import ask
@@ -338,15 +340,37 @@ def api_search_local(body: dict = Body(...)):
     return {"heuristic": engine.needs_citation_heuristic(text), "results": engine.local_search(text, allowed=allowed)}
 
 
-@app.post("/api/ask")
-def api_ask(body: dict = Body(...)):
+def _ask_args(body):
     question = str(body.get("question") or "").strip()
     if not question:
         raise HTTPException(400, "Question is empty.")
     if len(question) > 2000:
         raise HTTPException(400, "Question is too long (2000 characters at most).")
     allowed = organize.doc_ids_in_collection(int(body["collection_id"])) if body.get("collection_id") else None
+    return question, allowed
+
+
+@app.post("/api/ask")
+def api_ask(body: dict = Body(...)):
+    question, allowed = _ask_args(body)
     return ask.ask(question, allowed=allowed)
+
+
+@app.post("/api/ask/stream")
+def api_ask_stream(body: dict = Body(...)):
+    """ask_stream's events as JSON lines, so a slow local model's answer shows while it is written."""
+    question, allowed = _ask_args(body)
+
+    def lines():
+        try:
+            for ev in ask.ask_stream(question, allowed=allowed):
+                yield json.dumps(ev) + "\n"
+        except (ai.AIError, ai.NoKey, index.ReindexNeeded) as e:  # headers are sent: report the error in the stream
+            yield json.dumps({"type": "error", "detail": str(e)}) + "\n"
+        except Exception:
+            logging.exception("ask stream failed")
+            yield json.dumps({"type": "error", "detail": "Something went wrong while answering. See the log."}) + "\n"
+    return StreamingResponse(lines(), media_type="application/x-ndjson")
 
 
 @app.post("/api/client-log")
