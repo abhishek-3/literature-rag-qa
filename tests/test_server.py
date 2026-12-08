@@ -206,6 +206,12 @@ class ModelTagTest(unittest.TestCase):
         loader.join(10)
         self.assertIn(ids[0], idx.ids.tolist())
 
+    def test_loading_an_empty_library_keeps_the_lock(self):
+        lock = index.INDEX.lock
+        index.INDEX.load()  # setUp emptied the library
+        self.assertIs(index.INDEX.lock, lock)  # a new lock would let two threads change the index at once
+        self.assertEqual(index.INDEX.mat.shape, (0, ai.DIM))
+
     def test_switching_provider_in_settings_rechecks_index(self):
         from fastapi.testclient import TestClient
         import app
