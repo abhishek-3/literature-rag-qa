@@ -27,7 +27,10 @@ def launch_command(*args):
         return [sys.executable, *args]
     return [str(ROOT / ".venv" / "Scripts" / "pythonw.exe"), str(ROOT / "server" / "rt_main.py"), *args]
 
+AI_PROVIDERS = ("gemini", "local")
 DEFAULTS = {
+    "ai_provider": "gemini",  # "local": search and answers only through Ollama on this computer
+    "embed_model": "nomic-embed-text",  # local search model (Ollama, 768-dim vectors)
     "gemini_api_key": "",  # stored only in this settings file on your computer; never sent to the browser
     "use_llm": True,
     # when Gemini's free quota runs out, answer with this local Ollama model (ollama pull <name>)
@@ -55,6 +58,10 @@ def load_settings() -> dict:
     if SETTINGS_PATH.exists():
         try:
             user = json.loads(SETTINGS_PATH.read_text(encoding="utf-8"))
+            if "llm_model" in user and "ai_provider" not in user:
+                # settings of the earlier all-local version: its library was indexed with Ollama, keep using it
+                user["ai_provider"] = "local"
+                user.setdefault("ollama_model", user["llm_model"])
             for k, v in user.items():
                 if k not in DEFAULTS:  # drop retired settings (e.g. the old Ollama model names)
                     continue
@@ -102,6 +109,8 @@ def update_settings(patch: dict) -> dict:
         if k in DEFAULTS:
             try:
                 clean[k] = _clean(DEFAULTS[k], v)
+                if k == "ai_provider" and clean[k] not in AI_PROVIDERS:
+                    raise ValueError
             except (ValueError, TypeError, AttributeError):
                 raise ValueError(f"Invalid value for setting '{k}'.") from None
     for k, v in clean.items():

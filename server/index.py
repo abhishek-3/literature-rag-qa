@@ -57,7 +57,8 @@ class VectorIndex:
             keep = self.doc_ids != doc_id
             self.ids, self.doc_ids, self.mat = self.ids[keep], self.doc_ids[keep], self.mat[keep]
 
-    def search(self, qv, k=60):
+    def search(self, qv, k=60, allowed=None):
+        """Best k (chunk id, doc id, cosine); allowed: optional set of doc ids to search within."""
         READY.wait(120)  # the app answers immediately at start-up; searches wait for the index to finish loading
         if REINDEX_NEEDED.is_set():
             raise ReindexNeeded("Your library was indexed with a different AI model. Click Re-index library in Settings.")
@@ -65,10 +66,12 @@ class VectorIndex:
             if self.mat.shape[0] == 0:
                 return []
             sims = self.mat @ qv
+            if allowed is not None:  # filter before ranking: a paper's passages are rarely in the library-wide top k
+                sims[~np.isin(self.doc_ids, np.fromiter(allowed, dtype=np.int64))] = -np.inf
             k = min(k, sims.shape[0])
             top = np.argpartition(-sims, k - 1)[:k]
             top = top[np.argsort(-sims[top])]
-            return [(int(self.ids[i]), int(self.doc_ids[i]), float(sims[i])) for i in top]
+            return [(int(self.ids[i]), int(self.doc_ids[i]), float(sims[i])) for i in top if sims[i] > -np.inf]
 
 
 class ReindexNeeded(RuntimeError):
@@ -83,10 +86,18 @@ REINDEX_NEEDED = threading.Event()
 def check_model():
     """Record the embedding model on a fresh library; flag a library built with a different one."""
     if not db.q("SELECT 1 FROM chunks LIMIT 1", one=True):
-        db.set_meta("embed_model", ai.EMBED_TAG)
+        db.set_meta("embed_model", ai.embed_tag())
+    if (db.get_meta("embed_model") or ai.LEGACY_LOCAL_TAG) == ai.embed_tag():
         REINDEX_NEEDED.clear()
-    elif db.get_meta("embed_model") != ai.EMBED_TAG:
+    else:
         REINDEX_NEEDED.set()
+
+
+def model_changed():
+    """After Settings switch the AI provider or search model: block or unblock search to match the index."""
+    check_model()
+    if not REINDEX_NEEDED.is_set() and INDEX.mat.shape[0] == 0:  # its vectors were never loaded at start
+        threading.Thread(target=INDEX.load, daemon=True).start()
 
 
 def reindex_all():
@@ -94,7 +105,7 @@ def reindex_all():
     with INDEX.lock:
         db.x("DELETE FROM chunks")
         db.x("INSERT INTO chunks_fts(chunks_fts) VALUES('delete-all')")
-        db.set_meta("embed_model", ai.EMBED_TAG)
+        db.set_meta("embed_model", ai.embed_tag())
         INDEX.ids = np.zeros(0, dtype=np.int64)
         INDEX.doc_ids = np.zeros(0, dtype=np.int64)
         INDEX.mat = np.zeros((0, ai.DIM), dtype=np.float32)
@@ -220,15 +231,22 @@ def _process(doc_id):
     chunks = textutil.make_chunks(pages)
     if not chunks:
         raise RuntimeError("No readable text (scanned image PDF? needs OCR)")
+    tag = ai.embed_tag()
     vecs = ai.embed([c[1] for c in chunks], "document")
-    db.delete_chunks(doc_id)
-    INDEX.remove_doc(doc_id)
-    ids = db.insert_chunks(doc_id, [(pg, t, vecs[i].tobytes()) for i, (pg, t) in enumerate(chunks)])
+    with INDEX.lock:  # reindex_all changes the library's model under this lock
+        if ai.embed_tag() != tag or (db.get_meta("embed_model") or ai.LEGACY_LOCAL_TAG) != tag:
+            # the AI provider changed while this PDF was embedded: its vectors would not match the library's
+            db.update_doc(doc_id, status="queued")
+            enqueue(doc_id)
+            return
+        db.delete_chunks(doc_id)
+        INDEX.remove_doc(doc_id)
+        ids = db.insert_chunks(doc_id, [(pg, t, vecs[i].tobytes()) for i, (pg, t) in enumerate(chunks)])
+        INDEX.add(doc_id, ids, vecs)
     now_doc = db.get_doc(doc_id) or d  # details may have been imported/edited while this PDF was being read
     if now_doc.get("meta_source") in ("import", "manual"):
         md = {k: v for k, v in md.items() if k != "meta_source" and not now_doc.get(k)}
     db.update_doc(doc_id, **md, n_pages=n, n_chunks=len(ids), status="ready")
-    INDEX.add(doc_id, ids, vecs)
     if md.get("doi"):
         db.x("UPDATE requests SET status='received', doc_id=? WHERE lower(doi)=lower(?) AND status='open'",
              (doc_id, md["doi"]))
@@ -245,7 +263,8 @@ def _process(doc_id):
 def _worker():
     while True:
         doc_id = _q.get()
-        while not ai.api_key():  # no key yet: papers wait in the queue instead of failing
+        # Gemini with no key yet, or the library waits for a re-index with another model: papers wait in the queue
+        while REINDEX_NEEDED.is_set() or not (ai.local() or ai.api_key()):
             time.sleep(2)
         PROGRESS["running"] = True
         try:

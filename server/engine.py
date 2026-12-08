@@ -88,20 +88,18 @@ def candidates(text: str, qv, max_docs=8, allowed=None, per_doc=2):
     """Best per_doc chunks per document by vector + keyword match. Returns (ranked, rows):
     ranked = [(doc_id, [(chunk_id, cosine), ...]), ...] best document first; rows = chunk rows by id.
     qv=None (no query vector, e.g. embedding quota used up): keyword match only, scored by rank."""
-    hits = [] if qv is None else INDEX.search(qv, k=80 if allowed is None else 2000)
-    if allowed is not None:
-        hits = [h for h in hits if h[1] in allowed][:80]
+    hits = [] if qv is None else INDEX.search(qv, k=80, allowed=allowed)
     cand = {cid: (did, s) for cid, did, s in hits}
     # keyword / verbatim backup (catches exact wording the embedding under-ranks)
     try:
         fq = _fts_query(text)
         if fq:
+            only = "" if allowed is None else f" AND c.doc_id IN ({','.join('?' * len(allowed))})"
             for r in db.q("SELECT c.id, c.doc_id FROM chunks_fts f JOIN chunks c ON c.id=f.rowid "
-                          "JOIN documents d ON d.id=c.doc_id WHERE chunks_fts MATCH ? AND d.status='ready' "
-                          "ORDER BY bm25(chunks_fts) LIMIT 40", (fq,)):
-                if allowed is None or r["doc_id"] in allowed:
-                    rank = len(cand)
-                    cand.setdefault(r["id"], (r["doc_id"], None if qv is not None else 1.0 / (1 + rank)))
+                          "JOIN documents d ON d.id=c.doc_id WHERE chunks_fts MATCH ? AND d.status='ready'"
+                          f"{only} ORDER BY bm25(chunks_fts) LIMIT 40", (fq, *(allowed or ()))):
+                rank = len(cand)
+                cand.setdefault(r["id"], (r["doc_id"], None if qv is not None else 1.0 / (1 + rank)))
     except Exception:
         pass
     if not cand:

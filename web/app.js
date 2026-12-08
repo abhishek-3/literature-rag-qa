@@ -466,10 +466,10 @@ async function poll() {
       document.getElementById("progressText").textContent = `Reading & indexing PDFs (one time only): ${ready} of ${total} ready${p.current ? " · now: " + p.current : ""}`;
       document.getElementById("progressBar").style.width = (100 * ready / Math.max(total, 1)) + "%";
     }
-    document.getElementById("statusLine").textContent = !s.ai.key_set ? "Add your Gemini API key in Settings"
+    document.getElementById("statusLine").textContent = !s.ai.ok ? "Add your Gemini API key in Settings"
       : s.reindex_needed ? "Re-index needed: see Settings"
       : `${ready.toLocaleString()} papers · ${s.chunks.toLocaleString()} passages` + (s.index_loading ? " · loading index…" : "");
-    document.getElementById("healthDot").classList.toggle("bad", !s.ai.key_set || s.reindex_needed);
+    document.getElementById("healthDot").classList.toggle("bad", !s.ai.ok || s.reindex_needed);
     document.getElementById("libBadge").textContent = pending || "";
     document.getElementById("libBadge").classList.toggle("hidden", !pending);
     const badge = document.getElementById("reqBadge");
@@ -591,6 +591,12 @@ async function loadSettings() {
   const st = await api("/api/styles");
   const status = await api("/api/status");
   document.getElementById("settingsForm").innerHTML = `
+    <label for="s_ai_provider">AI runs on</label><div>
+      <select id="s_ai_provider">
+        <option value="gemini" ${s.ai_provider === "gemini" ? "selected" : ""}>Google Gemini (fast; uses your key)</option>
+        <option value="local" ${s.ai_provider === "local" ? "selected" : ""}>This computer only (Ollama; nothing sent to Google)</option>
+      </select>
+      <div class="small muted">Search vectors from Gemini and from the local model cannot be mixed: after switching, re-index the library if Reference Tracker asks.</div></div>
     <label for="s_gemini_api_key">Gemini API key</label><div>
       <input id="s_gemini_api_key" type="password" autocomplete="off" placeholder="${s.gemini_key_set ? "Saved. Paste a new key to replace it" : "Paste your key (free at aistudio.google.com)"}" style="width:100%">
       <div class="small muted">Stored only on this computer. Paper passages, your questions and sentences are sent to Google Gemini to search and answer.</div></div>
@@ -610,7 +616,8 @@ async function loadSettings() {
     <label>OpenAlex key</label><input id="s_openalex_api_key" value="${esc(s.openalex_api_key)}" placeholder="optional, free from openalex.org">
     <label>Semantic Scholar key</label><input id="s_s2_api_key" value="${esc(s.s2_api_key)}" placeholder="optional, free; avoids rate limits">`;
   document.getElementById("s_reindex").onclick = async e => {
-    if (!confirm("Re-read and re-index every PDF with Gemini? This uses your Gemini quota and can take a long time for a big library. Search is unavailable until it finishes.")) return;
+    const where = document.getElementById("s_ai_provider").value === "local" ? "the local model on this computer" : "Gemini (this uses your Gemini quota)";
+    if (!confirm(`Re-read and re-index every PDF with ${where}? It can take a long time for a big library. Search is unavailable until it finishes.`)) return;
     try { const r = await api("/api/reindex-all", {}); toast(`Re-indexing ${r.queued} papers`); }
     catch (err) { toast(err.message); }
   };
@@ -624,7 +631,7 @@ document.getElementById("btnSaveSettings").onclick = async () => {
   const g = id => document.getElementById(id);
   const src = {}; document.querySelectorAll("[data-src]").forEach(c => src[c.dataset.src] = c.checked);
   await api("/api/settings", {
-    gemini_api_key: g("s_gemini_api_key").value.trim(),
+    ai_provider: g("s_ai_provider").value, gemini_api_key: g("s_gemini_api_key").value.trim(),
     default_style: g("s_default_style").value, min_score: Math.max(50, +g("s_min_score").value || 50),
     use_llm: g("s_use_llm").checked, online_sources: src,
     fetch_metadata_online: g("s_fetch_metadata_online").checked, field_hint: g("s_field_hint").value,

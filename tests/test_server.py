@@ -166,6 +166,123 @@ class ModelTagTest(unittest.TestCase):
         self.assertFalse(index.REINDEX_NEEDED.is_set())
         self.assertEqual(db.get_doc(did)["status"], "queued")
 
+    def test_local_mode_keeps_library_of_all_local_version(self):
+        self._old_library()  # no tag: indexed by the earlier all-local version
+        with mock.patch.dict(SETTINGS, {"ai_provider": "local", "embed_model": "nomic-embed-text"}):
+            index.check_model()
+            self.assertFalse(index.REINDEX_NEEDED.is_set())
+        index.check_model()  # back on Gemini: those vectors must not be searched
+        self.assertTrue(index.REINDEX_NEEDED.is_set())
+
+    def test_paper_embedded_across_a_provider_switch_is_queued_again(self):
+        index.check_model()  # fresh library: Gemini's tag
+        did = db.x("INSERT INTO documents(key, path, sha1, title, status, has_pdf) VALUES ('k2','x.pdf','s2','t','queued',1)")
+
+        def embed_then_switch(texts, kind):
+            SETTINGS["ai_provider"] = "local"  # the user switches in Settings while this PDF is embedded
+            return np.ones((len(texts), ai.DIM), dtype=np.float32)
+        with mock.patch.dict(SETTINGS, {}), \
+                mock.patch("textutil.extract_pages", return_value=([(1, "text")], {}, "", "", 1)), \
+                mock.patch("textutil.make_chunks", return_value=[(1, "some passage")]), \
+                mock.patch("metadata.resolve", return_value={}), \
+                mock.patch.object(ai, "embed", side_effect=embed_then_switch), \
+                mock.patch.object(index, "enqueue") as enq:
+            index._process(did)
+        enq.assert_called_once_with(did)
+        self.assertEqual(db.get_doc(did)["status"], "queued")
+        self.assertIsNone(db.q("SELECT 1 FROM chunks WHERE doc_id=?", (did,), one=True))
+
+    def test_switching_provider_in_settings_rechecks_index(self):
+        from fastapi.testclient import TestClient
+        import app
+        with mock.patch.object(index, "model_changed") as changed, mock.patch.dict(SETTINGS, {}):
+            c = TestClient(app.app, base_url=BASE)
+            self.assertEqual(c.post("/api/settings", json={"ai_provider": "local"}).status_code, 200)
+            changed.assert_called_once()
+            self.assertEqual(c.post("/api/settings", json={"ai_provider": "cloud"}).status_code, 400)
+            self.assertEqual(SETTINGS["ai_provider"], "local")
+
+
+class IndexSearchTest(unittest.TestCase):
+    def test_search_within_papers_ranks_inside_them(self):
+        idx = index.VectorIndex()
+        n = 300  # paper 1 owns 299 strong matches, paper 2 one weak match
+        idx.ids, idx.doc_ids = np.arange(n, dtype=np.int64), np.array([1] * (n - 1) + [2], dtype=np.int64)
+        idx.mat = np.zeros((n, ai.DIM), dtype=np.float32)
+        idx.mat[:, 0] = [0.9] * (n - 1) + [0.1]
+        qv = np.zeros(ai.DIM, dtype=np.float32)
+        qv[0] = 1.0
+        index.READY.set()
+        index.REINDEX_NEEDED.clear()
+        self.assertEqual([h[1] for h in idx.search(qv, k=80)], [1] * 80)  # paper 2 is far outside the top 80
+        hits = idx.search(qv, k=80, allowed={2})
+        self.assertEqual([(h[0], h[1]) for h in hits], [(n - 1, 2)])
+        self.assertEqual(idx.search(qv, k=80, allowed=set()), [])
+
+
+class LocalModeTest(unittest.TestCase):
+    def setUp(self):
+        p = mock.patch.dict(SETTINGS, {"ai_provider": "local", "embed_model": "nomic-embed-text",
+                                      "ollama_model": "qwen-x"})
+        p.start()
+        self.addCleanup(p.stop)
+
+    def test_search_vectors_come_from_ollama_with_task_prefix(self):
+        import httpx
+        sent = []
+
+        def fake_post(url, json, timeout):
+            sent.append((url, json))
+            return mock.Mock(raise_for_status=lambda: None, json=lambda: {"embeddings": [[3.0, 4.0] + [0.0] * (ai.DIM - 2)]})
+        with mock.patch.object(httpx, "post", side_effect=fake_post), mock.patch.object(ai, "_client") as gemini:
+            v = ai.embed(["humidity"], "query")
+        gemini.assert_not_called()
+        self.assertTrue(sent[0][0].endswith("/api/embed"))
+        self.assertEqual(sent[0][1]["input"], ["search_query: humidity"])
+        self.assertAlmostEqual(float(v[0][0]), 0.6, places=5)  # unit length, as the index expects
+
+    def test_papers_are_indexed_without_a_gemini_key(self):
+        import queue
+        import threading
+        done = threading.Event()
+
+        def process(_id):
+            done.set()
+            raise SystemExit  # ends the worker thread quietly, so it never outlives this test's patches
+        with mock.patch.dict(SETTINGS, {"gemini_api_key": ""}), \
+                mock.patch.object(index, "_q", queue.Queue()), \
+                mock.patch.object(index, "_process", side_effect=process):
+            worker = threading.Thread(target=index._worker, daemon=True)
+            worker.start()
+            index._q.put(1)
+            self.assertTrue(done.wait(1), "the paper waited for a Gemini key in local mode")
+            worker.join(1)
+
+    def test_wrong_vector_size_is_an_error(self):
+        import httpx
+        reply = mock.Mock(raise_for_status=lambda: None, json=lambda: {"embeddings": [[1.0] * 384]})
+        with mock.patch.object(httpx, "post", return_value=reply), self.assertRaises(ai.AIError):
+            ai.embed(["x"])
+
+    def test_answers_never_use_gemini(self):
+        with mock.patch.object(ai, "_gemini") as gemini, \
+                mock.patch.object(ai, "_ollama_stream", return_value=iter(["hi"])) as local:
+            meta = {}
+            self.assertEqual("".join(ai.chat_stream("s", "u", meta=meta)), "hi")
+        gemini.assert_not_called()
+        self.assertEqual((local.call_args.args[0], meta["provider"]), ("qwen-x", "qwen-x"))
+        self.assertTrue(ai.health()["ok"])
+
+    def test_settings_of_all_local_version_switch_to_local(self):
+        import json as _json
+        import config
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "settings.json"
+            p.write_text(_json.dumps({"embed_model": "nomic-embed-text", "llm_model": "qwen-old", "port": 8765}), encoding="utf-8")
+            with mock.patch.object(config, "SETTINGS_PATH", p):
+                s = config.load_settings()
+        self.assertEqual((s["ai_provider"], s["ollama_model"], s["embed_model"]), ("local", "qwen-old", "nomic-embed-text"))
+
 
 class ApiTest(unittest.TestCase):
     @classmethod

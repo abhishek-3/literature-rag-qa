@@ -3,7 +3,7 @@
 A desktop reference manager for Windows with a built-in question-answering tool and a Word panel.
 
 - **Library:** add PDFs (upload or watch a folder), edit details, organise in collections, read and highlight in the built-in viewer.
-- **Ask this paper:** while reading, ask about the open paper from the side panel, or pick a ready-made question (main finding, methods, key numbers, limitations, comparison with earlier work). Answers cite the page, and a button jumps to the passage and highlights it.
+- **Ask this paper:** while reading, ask about the open paper from the side panel, or pick a ready-made question (what it is about and its conclusions, methods, key numbers, limitations, comparison with earlier work). Answers cite the page, and a button jumps to the passage and highlights it.
 - **Ask:** type a question and get an answer written only from your own papers. Every sentence cites the paper and page, and each source card opens the PDF at that page. If your papers do not cover the question, it says so instead of guessing.
 - **Find references:** paste a sentence and see which of your papers support it, plus matches from OpenAlex, Semantic Scholar and arXiv.
 - **Word panel:** select a sentence in Word, find a reference, insert a citation and a bibliography in many styles.
@@ -37,6 +37,10 @@ The free Gemini tier allows a limited number of requests a day. When Gemini refu
 - **Indexing** new PDFs pauses and resumes on its own once the limit resets. Ollama is not used for indexing.
 
 Turn this off, or pick another model, in **Settings** ("Local model when Gemini runs out", "Ollama model").
+
+### Everything on your computer
+
+To use no Google service at all, set **Settings > "AI runs on"** to "This computer only (Ollama)". Then indexing, search and answers all run through Ollama, and no text or key is sent to Google. Install the search model first with `ollama pull nomic-embed-text`. A library indexed with Gemini must be re-indexed after the switch (and again if you switch back), because vectors from two models cannot be mixed; the app asks for this. Local answers are much slower than Gemini's: about 1 to 2 minutes each on the laptop below.
 
 The app loads the whole model onto the graphics card when it can (Ollama's default leaves part of it on the CPU, which was about 3 times slower in our tests), keeps it loaded for 30 minutes, starts loading it as soon as Gemini runs out, and shows the answer while it is being written.
 

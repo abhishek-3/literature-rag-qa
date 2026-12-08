@@ -541,18 +541,21 @@ def set_settings(body: dict = Body(...)):
         body.pop("gemini_api_key", None)  # an empty field means "keep the saved key"
     if "default_style" in body and body["default_style"] not in styles.STYLES:
         raise HTTPException(400, "Unknown citation style.")
+    before = ai.embed_tag()
     try:
         update_settings(body)  # type-checks every value first
     except ValueError as e:
         raise HTTPException(400, str(e))
     SETTINGS["min_score"] = min(100, max(0, SETTINGS["min_score"]))
+    if ai.embed_tag() != before:  # another search model: the stored vectors may no longer fit
+        index.model_changed()
     return _public_settings()
 
 
 @app.post("/api/reindex-all")
 def reindex_all():
     """Re-embed every paper with the current model (needed once after the embedding model changes)."""
-    if not ai.api_key():
+    if not ai.local() and not ai.api_key():
         raise ai.NoKey("Add your Gemini API key in Settings.")
     return {"queued": index.reindex_all()}
 

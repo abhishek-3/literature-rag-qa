@@ -233,7 +233,7 @@ document.getElementById("docNotes").addEventListener("input", e => {
 // ------------------------------------------------------------------ ask this paper
 // Answers and passages are model/PDF text: always set with textContent, never innerHTML.
 const STARTERS = [
-  "What is the main finding of this paper?",
+  "What is this paper about, and what are its main conclusions?",
   "Which materials and methods were used?",
   "What key results and numbers are reported?",
   "What limitations or open questions do the authors mention?",

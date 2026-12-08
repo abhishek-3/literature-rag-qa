@@ -8,6 +8,7 @@ import engine
 NOT_FOUND = "Your library does not answer this question."
 PAPER_NOT_FOUND = "This paper does not answer this question."  # shown when asking about one paper
 HISTORY_TURNS = 4  # earlier questions and answers kept for follow-ups
+OPENING_CHARS = 2500  # a paper's opening passages sent with every question about that paper
 
 SYSTEM = """You answer questions about research papers using ONLY the numbered passages given.
 After every sentence, cite the passages it relies on with their labels in square brackets, like [S2] or [S1, S3].
@@ -34,8 +35,8 @@ def short_ref(doc) -> str:
 
 def retrieve(question, k=6, allowed=None, one_paper=False):
     """Top k passages, best first: at most 2 per paper, or up to k from one paper when one_paper (allowed then
-    holds that paper only). Then its opening passages (title, abstract) always come first, so overview questions
-    ("what is the main finding?") find them even when no passage shares the question's words."""
+    holds that paper only). Then its opening passages (title, abstract) come first, on top of the k, so overview
+    questions ("what is the main finding?") find them even when no passage shares the question's words."""
     try:
         qv = ai.embed([question], "query")[0]
     except ai.AIError:  # Gemini embedding quota used up: keyword search still finds passages
@@ -45,10 +46,17 @@ def retrieve(question, k=6, allowed=None, one_paper=False):
     scored = sorted(((s, cid, did) for did, lst in ranked for cid, s in lst), reverse=True)
     if one:
         (did,) = allowed
-        head = db.q("SELECT id, doc_id, page, text FROM chunks WHERE doc_id=? ORDER BY id LIMIT 2", (did,))
+        head, size = [], 0
+        # the abstract is about the first OPENING_CHARS characters, however finely the paper was cut into passages
+        for r in db.q("SELECT id, doc_id, page, text FROM chunks WHERE doc_id=? ORDER BY id LIMIT 8", (did,)):
+            if size >= OPENING_CHARS:
+                break
+            head.append(r)
+            size += len(r["text"])
         rows.update({r["id"]: r for r in head})
         ids = {r["id"] for r in head}
         scored = [(None, r["id"], did) for r in head] + [x for x in scored if x[1] not in ids]
+        k += len(head)
     scored = scored[:k]
     out, docs = [], {}
     for s, cid, did in scored:

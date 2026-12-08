@@ -149,7 +149,7 @@
             <select id="checkStyle" title="Citation style used when copying a reference"></select>
             <select id="checkColl" title="Limit the library search to one collection"><option value="">Search whole library</option></select>
             <div class="spacer"></div>
-            <span class="small muted">Passage text is sent to Google Gemini for matching. Online search sends only keywords you approve.</span>
+            <span class="small muted">Passage text is sent to Google Gemini for matching, unless AI runs on this computer (Settings). Online search sends only keywords you approve.</span>
           </div>
         </div>
         <div id="checkOut" style="margin-top:12px"></div>
@@ -164,7 +164,7 @@
             <button class="primary" id="btnAsk">Ask</button>
             <select id="askColl" title="Limit the question to one collection"><option value="">Ask the whole library</option></select>
             <div class="spacer"></div>
-            <span class="small muted">Answers use only your papers and cite paper and page. Passages are sent to Gemini.</span>
+            <span class="small muted">Answers use only your papers and cite paper and page. Passages are sent to Gemini, unless AI runs on this computer (Settings).</span>
           </div>
         </div>
         <div id="askOut" style="margin-top:12px" aria-live="polite"></div>
@@ -191,7 +191,7 @@
 <div id="toasts"></div>
 
 <script src="/library/common.js?v=10"></script>
-<script src="/library/app.js?v=10"></script>
+<script src="/library/app.js?v=11"></script>
 <script src="/library/ux.js?v=9"></script>
 </body>
 </html>

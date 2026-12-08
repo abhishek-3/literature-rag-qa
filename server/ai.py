@@ -1,4 +1,5 @@
 """AI through Google Gemini, with the user's own API key, and a local Ollama model as fallback.
+With the ai_provider setting "local", search and answers use only Ollama and nothing is sent to Google.
 
 Text sent to Google: paper passages (for indexing and answers), your questions and sentences,
 and online abstracts. The key is read from settings or GEMINI_API_KEY and is never returned
@@ -24,6 +25,9 @@ EMBED_MODEL = "gemini-embedding-001"
 LLM_MODEL = "gemini-3.5-flash-lite"  # gemini-2.5-flash is closed to new keys (checked 2026-12-07)
 DIM = 768  # kept from the old index layout; the model returns this size on request
 EMBED_TAG = f"{EMBED_MODEL}:{DIM}"
+# libraries built by the earlier all-local version store no model tag; it always used nomic-embed-text
+LEGACY_LOCAL_TAG = "ollama/nomic-embed-text:768"
+LOCAL_PREFIX = {"document": "search_document: ", "query": "search_query: "}  # nomic-embed-text's task prefixes
 BATCH = 100
 RETRY_CODES = {429, 500, 502, 503, 504}
 RETRY_WAITS = (2, 5, 15, 30, 60)  # seconds; free-tier quotas reset per minute
@@ -43,6 +47,16 @@ class DailyLimit(AIError):
 
 class NoKey(RuntimeError):
     """No Gemini key configured: AI features are unavailable until one is added."""
+
+
+def local() -> bool:
+    """True when search and answers run only through Ollama on this computer: nothing is sent to Google."""
+    return SETTINGS.get("ai_provider") == "local"
+
+
+def embed_tag() -> str:
+    """Names the embedding model, stored with the index: vectors of two models must never be mixed."""
+    return f"ollama/{SETTINGS.get('embed_model')}:{DIM}" if local() else EMBED_TAG
 
 
 def api_key() -> str:
@@ -92,6 +106,8 @@ def embed(texts, kind="document") -> np.ndarray:
     """Unit-length float32 vectors, shape (len(texts), DIM)."""
     if not len(texts):
         return np.zeros((0, DIM), dtype=np.float32)
+    if local():
+        return _unit(_ollama_embed(texts, kind))
     from google.genai import types
     client = _client()
     config = types.EmbedContentConfig(task_type=TASK[kind], output_dimensionality=DIM)
@@ -102,9 +118,34 @@ def embed(texts, kind="document") -> np.ndarray:
         if len(r.embeddings) != len(batch):  # a mismatch would attach vectors to the wrong passages
             raise RuntimeError(f"Gemini returned {len(r.embeddings)} vectors for {len(batch)} texts")
         out.extend(e.values for e in r.embeddings)
-    v = np.asarray(out, dtype=np.float32)
-    v /= np.linalg.norm(v, axis=1, keepdims=True) + 1e-9  # reduced-size Gemini vectors are not normalised
+    return _unit(out)  # reduced-size Gemini vectors are not normalised
+
+
+def _unit(rows) -> np.ndarray:
+    v = np.asarray(rows, dtype=np.float32)
+    v /= np.linalg.norm(v, axis=1, keepdims=True) + 1e-9
     return v
+
+
+def _ollama_embed(texts, kind):
+    """Vectors from the local search model, made exactly as the earlier all-local version made them,
+    so a library it indexed keeps working."""
+    import httpx
+    model = SETTINGS.get("embed_model")
+    out = []
+    for i in range(0, len(texts), 64):
+        batch = [LOCAL_PREFIX[kind] + t[:4000] for t in texts[i:i + 64]]
+        try:
+            r = httpx.post(f"{OLLAMA_URL}/api/embed", json={"model": model, "input": batch, "keep_alive": KEEP_LOADED},
+                           timeout=httpx.Timeout(600, connect=5))
+            r.raise_for_status()
+            vecs = r.json()["embeddings"]
+        except Exception as e:
+            raise AIError(f"The local search model ({model}) failed: {e}. Is Ollama running?") from None
+        if len(vecs) != len(batch) or any(len(x) != DIM for x in vecs):  # would attach wrong vectors to passages
+            raise AIError(f"The local search model ({model}) must return {len(batch)} vectors of size {DIM}.")
+        out.extend(vecs)
+    return out
 
 
 def _gemini(system, user, max_tokens, schema=None):
@@ -191,6 +232,11 @@ def _stream(system, user, max_tokens, schema=None, meta=None):
     """Gemini first (whole answer at once); the local Ollama model, streamed, when Gemini is out of quota or failing.
     meta["provider"] is set to the model that answers."""
     meta = {} if meta is None else meta
+    if local():  # never Gemini
+        model = (SETTINGS.get("ollama_model") or "").strip()
+        meta["provider"] = model  # no "(local)" mark: that tells the user Gemini ran out
+        yield from _ollama_stream(model, system, user, max_tokens, schema)
+        return
     try:
         text = _gemini(system, user, max_tokens, schema)
         meta["provider"] = LLM_MODEL
@@ -234,5 +280,8 @@ def chat_text(system: str, user: str, max_tokens=600) -> str:
 
 def health() -> dict:
     """Cheap check for the status bar: no network call."""
-    return {"ok": bool(api_key()), "key_set": bool(api_key()), "model": LLM_MODEL,
+    if local():
+        return {"ok": True, "key_set": bool(api_key()), "provider": "local", "model": SETTINGS.get("ollama_model"),
+                "fallback": None}
+    return {"ok": bool(api_key()), "provider": "gemini", "key_set": bool(api_key()), "model": LLM_MODEL,
             "fallback": SETTINGS.get("ollama_model") if SETTINGS.get("ollama_fallback") else None}
