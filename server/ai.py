@@ -195,7 +195,11 @@ def wake_ollama() -> bool:
         cmd = [str(app)] if app.exists() else [cli, "serve"] if cli else None
         if not cmd:
             return False
-        subprocess.Popen(cmd, creationflags=0x08000000 | 0x00000008)  # no window, detached
+        # another program's ggml DLLs on PATH (e.g. whisper.cpp) load instead of Ollama's own and hide the GPU
+        path = os.pathsep.join(p for p in os.environ.get("PATH", "").split(os.pathsep)
+                               if not (p and any(Path(p).glob("ggml*.dll"))))
+        subprocess.Popen(cmd, env={**os.environ, "PATH": path},
+                         creationflags=0x08000000 | 0x00000008)  # no window, detached
         for _ in range(60):
             time.sleep(0.5)
             if _ollama_answers():

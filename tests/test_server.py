@@ -242,6 +242,31 @@ class ModelTagTest(unittest.TestCase):
         ranked, _ = engine.candidates("humidity response", None, allowed={mine})
         self.assertEqual([did for did, _ in ranked], [mine])
 
+    def test_a_passage_sharing_the_question_words_outranks_one_that_only_sounds_alike(self):
+        import engine
+        did = db.x("INSERT INTO documents(key, path, sha1, title, status, has_pdf) VALUES ('k6','c.pdf','s6','t','ready',1)")
+        q, near, far = (np.zeros(ai.DIM, dtype=np.float32) for _ in range(3))
+        q[0] = near[0] = 1.0
+        far[0], far[1] = 0.6, 0.8  # meaning ranks it second
+        alike, compared = db.insert_chunks(did, [(1, "sensor response rises in humid air", near.tobytes()),
+                                                (4, "compared to previously reported sensors", far.tobytes())])
+        index.INDEX.load()
+        ranked, _ = engine.candidates("How does this compare with earlier studies?", q, allowed={did}, per_doc=2)
+        # "compare" matches "compared" by its start; the cosine stays the meaning score
+        self.assertEqual([(cid, round(s, 1)) for cid, s, _ in ranked[0][1]], [(compared, 0.6), (alike, 1.0)])
+
+    def test_a_paper_added_twice_fills_one_slot_not_all(self):
+        import engine
+        v = np.zeros(ai.DIM, dtype=np.float32)
+        v[0] = 1.0
+        for n in range(3):
+            did = db.x("INSERT INTO documents(key, path, sha1, title, status, has_pdf) VALUES (?,?,?,'t','ready',1)",
+                       (f"d{n}", f"d{n}.pdf", f"sd{n}"))
+            db.insert_chunks(did, [(1, "the same reference list", v.tobytes())])
+        index.INDEX.load()
+        ranked, _ = engine.candidates("reference list", v)
+        self.assertEqual(sum(len(lst) for _, lst in ranked), 1)
+
     def test_switching_provider_in_settings_rechecks_index(self):
         from fastapi.testclient import TestClient
         import app
@@ -352,11 +377,15 @@ class LocalModeTest(unittest.TestCase):
         app = root / "Programs" / "Ollama" / "ollama app.exe"
         app.parent.mkdir(parents=True)
         app.write_bytes(b"")
-        with mock.patch.dict(os.environ, {"LOCALAPPDATA": str(root)}), \
+        whisper = root / "whisper"  # ships its own ggml DLLs, which hide the GPU from Ollama
+        whisper.mkdir()
+        (whisper / "ggml-base.dll").write_bytes(b"")
+        with mock.patch.dict(os.environ, {"LOCALAPPDATA": str(root), "PATH": os.pathsep.join([str(whisper), str(root)])}), \
                 mock.patch.object(ai, "_ollama_answers", side_effect=[False, False, True]), \
                 mock.patch.object(ai.subprocess, "Popen") as popen, mock.patch.object(ai.time, "sleep"):
             self.assertTrue(ai.wake_ollama())
         self.assertEqual(popen.call_args.args[0], [str(app)])
+        self.assertEqual(popen.call_args.kwargs["env"]["PATH"], str(root))
 
     def test_wrong_vector_size_is_an_error(self):
         reply = mock.Mock(raise_for_status=lambda: None, json=lambda: {"embeddings": [[1.0] * 384]})
@@ -722,7 +751,7 @@ class OllamaFallbackTest(unittest.TestCase):
     def test_one_paper_question_gets_its_opening_and_more_than_two_passages(self):
         import ask
         engine = ask.engine
-        hits = [(7, [(30, 0.9), (31, 0.8), (1, 0.7)])]  # chunk 1 is also an opening passage: listed once
+        hits = [(7, [(30, 0.9, 0.03), (31, 0.8, 0.02), (1, 0.7, 0.01)])]  # chunk 1 is also an opening passage: listed once
         rows = {i: {"id": i, "page": 4, "text": f"t{i}"} for i in (30, 31, 1)}
         head = [{"id": 1, "doc_id": 7, "page": 1, "text": "abstract"}, {"id": 2, "doc_id": 7, "page": 1, "text": "intro"}]
         with mock.patch.object(ai, "embed", side_effect=ai.DailyLimit("out")), \
@@ -742,7 +771,7 @@ class OllamaFallbackTest(unittest.TestCase):
         passage = "Unrelated opening sentence about something else entirely. Humidity strongly lowers the sensor response of MXene films."
         rows = {10: {"text": passage, "page": 3}}
         with mock.patch.object(ai, "embed", side_effect=ai.DailyLimit("out")), \
-                mock.patch.object(engine, "candidates", return_value=([(1, [(10, 0.5)])], rows)) as cand, \
+                mock.patch.object(engine, "candidates", return_value=([(1, [(10, 0.5, 0.01)])], rows)) as cand, \
                 mock.patch.object(engine.db, "get_doc", return_value={"id": 1, "title": "T"}):
             out = engine.local_search("Humidity lowers the response of MXene sensor films.")
         self.assertIsNone(cand.call_args.args[1])

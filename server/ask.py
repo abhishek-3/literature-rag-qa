@@ -43,7 +43,8 @@ def retrieve(question, k=6, allowed=None, one_paper=False):
         qv = None
     one = one_paper and allowed is not None and len(allowed) == 1  # not a one-paper collection in the Ask tab
     ranked, rows = engine.candidates(question, qv, max_docs=k, allowed=allowed, per_doc=k if one else 2)
-    scored = sorted(((s, cid, did) for did, lst in ranked for cid, s in lst), reverse=True)
+    scored = [(s, cid, did) for _, cid, s, did in
+              sorted(((f, cid, s, did) for did, lst in ranked for cid, s, f in lst), reverse=True)]
     if one:
         (did,) = allowed
         head, size = [], 0

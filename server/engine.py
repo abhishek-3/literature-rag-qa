@@ -79,45 +79,61 @@ def needs_citation(text: str) -> dict:
 
 
 # ---------------------------------------------------------------- local library search
+_COMMON = set("""does this that these those with what which when where while from into have were been their there
+they them then than also such about only very both each more most other""".split())  # match nearly every passage
+
+
 def _fts_query(text):
-    ws = [w for w in textutil.words(text) if len(w) > 3][:24]
-    return " OR ".join(f'"{w}"' for w in ws)
+    # longer words match by their start, so "compare" also finds "compared" and "studies" finds "studied";
+    # common words are left out: they rank nothing and made the search 2-4 times slower
+    ws = [w for w in textutil.words(text) if len(w) > 3 and w not in _COMMON][:24]
+    return " OR ".join(f'"{w[:max(5, len(w) - 3)]}"*' if len(w) > 5 else f'"{w}"' for w in ws)
+
+
+RRF_K = 60  # reciprocal rank fusion constant: a passage near the top of either list beats one in the middle of both
 
 
 def candidates(text: str, qv, max_docs=8, allowed=None, per_doc=2):
     """Best per_doc chunks per document by vector + keyword match. Returns (ranked, rows):
-    ranked = [(doc_id, [(chunk_id, cosine), ...]), ...] best document first; rows = chunk rows by id.
-    qv=None (no query vector, e.g. embedding quota used up): keyword match only, scored by rank."""
+    ranked = [(doc_id, [(chunk_id, cosine, fused), ...]), ...] best document first, chunks best first;
+    rows = chunk rows by id. Order comes from fusing the meaning rank and the keyword rank, so a passage that
+    shares the question's words is not lost behind passages that only sound alike.
+    qv=None (no query vector, e.g. embedding quota used up): keyword match only, cosine replaced by 1/(1+rank)."""
     hits = [] if qv is None else INDEX.search(qv, k=80, allowed=allowed)
-    cand = {cid: (did, s) for cid, did, s in hits}
-    # keyword / verbatim backup (catches exact wording the embedding under-ranks)
+    cand = {cid: [did, s, 1.0 / (RRF_K + i)] for i, (cid, did, s) in enumerate(hits)}
     try:
         fq = _fts_query(text)
         if fq:
             # within some papers: give the index their passage ids, 5-8x faster than filtering the whole library's matches
             only = "" if allowed is None else (" AND f.rowid IN (SELECT id FROM chunks WHERE doc_id IN "
                                                f"({','.join('?' * len(allowed))}))")
-            for r in db.q("SELECT c.id, c.doc_id FROM chunks_fts f JOIN chunks c ON c.id=f.rowid "
-                          "JOIN documents d ON d.id=c.doc_id WHERE chunks_fts MATCH ? AND d.status='ready'"
-                          f"{only} ORDER BY bm25(chunks_fts) LIMIT 40", (fq, *(allowed or ()))):
-                rank = len(cand)
-                cand.setdefault(r["id"], (r["doc_id"], None if qv is not None else 1.0 / (1 + rank)))
+            for i, r in enumerate(db.q("SELECT c.id, c.doc_id FROM chunks_fts f JOIN chunks c ON c.id=f.rowid "
+                                       "JOIN documents d ON d.id=c.doc_id WHERE chunks_fts MATCH ? AND d.status='ready'"
+                                       f"{only} ORDER BY bm25(chunks_fts) LIMIT 40", (fq, *(allowed or ())))):
+                c = cand.setdefault(r["id"], [r["doc_id"], None if qv is not None else 1.0 / (1 + i), 0.0])
+                c[2] += 1.0 / (RRF_K + i)
     except Exception:
         pass
     if not cand:
         return [], {}
     rows = {r["id"]: r for r in db.q(
         f"SELECT id, doc_id, page, text, emb FROM chunks WHERE id IN ({','.join('?' * len(cand))})", tuple(cand))}
-    for cid, (did, s) in list(cand.items()):
-        if s is None and cid in rows:
-            cand[cid] = (did, float(np.frombuffer(rows[cid]["emb"], dtype=np.float32) @ qv))
-    # best per_doc chunks per document
-    best = {}
-    for cid, (did, s) in sorted(cand.items(), key=lambda kv: -kv[1][1]):
+    for cid, c in cand.items():
+        if c[1] is None and cid in rows:
+            c[1] = float(np.frombuffer(rows[cid]["emb"], dtype=np.float32) @ qv)
+    # best per_doc chunks per document; a passage seen already (the same paper added twice) is skipped,
+    # or its copies fill every slot
+    best, seen = {}, set()
+    for cid, (did, s, f) in sorted(cand.items(), key=lambda kv: -kv[1][2]):
+        text = rows[cid]["text"] if cid in rows else None
+        if text is not None:
+            if text in seen:
+                continue
+            seen.add(text)
         best.setdefault(did, [])
         if len(best[did]) < per_doc:
-            best[did].append((cid, s))
-    return sorted(best.items(), key=lambda kv: -kv[1][0][1])[:max_docs * 2], rows
+            best[did].append((cid, s, f))
+    return sorted(best.items(), key=lambda kv: -kv[1][0][2])[:max_docs * 2], rows
 
 
 def local_search(text: str, max_docs=8, allowed=None):
@@ -133,7 +149,7 @@ def local_search(text: str, max_docs=8, allowed=None):
     # sentence-level evidence: embed sentences of the top chunks in one batch
     sent_rows = []
     for did, lst in ranked:
-        for cid, s in lst:
+        for cid, _, _ in lst:
             for sent in textutil.split_sentences(rows[cid]["text"]):
                 if len(sent) > 25:
                     sent_rows.append((did, cid, sent))
