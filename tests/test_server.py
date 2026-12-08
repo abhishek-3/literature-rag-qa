@@ -212,6 +212,16 @@ class ModelTagTest(unittest.TestCase):
         self.assertIs(index.INDEX.lock, lock)  # a new lock would let two threads change the index at once
         self.assertEqual(index.INDEX.mat.shape, (0, ai.DIM))
 
+    def test_keyword_search_stays_inside_the_chosen_papers(self):
+        import engine
+        mine = db.x("INSERT INTO documents(key, path, sha1, title, status, has_pdf) VALUES ('k4','a.pdf','s4','t','ready',1)")
+        other = db.x("INSERT INTO documents(key, path, sha1, title, status, has_pdf) VALUES ('k5','b.pdf','s5','t','ready',1)")
+        zero = np.zeros(ai.DIM, dtype=np.float32).tobytes()
+        db.insert_chunks(mine, [(1, "humidity lowers the response", zero)])
+        db.insert_chunks(other, [(1, "humidity humidity response response", zero)])  # ranks higher library-wide
+        ranked, _ = engine.candidates("humidity response", None, allowed={mine})
+        self.assertEqual([did for did, _ in ranked], [mine])
+
     def test_switching_provider_in_settings_rechecks_index(self):
         from fastapi.testclient import TestClient
         import app
@@ -248,13 +258,12 @@ class LocalModeTest(unittest.TestCase):
         self.addCleanup(p.stop)
 
     def test_search_vectors_come_from_ollama_with_task_prefix(self):
-        import httpx
         sent = []
 
         def fake_post(url, json, timeout):
             sent.append((url, json))
             return mock.Mock(raise_for_status=lambda: None, json=lambda: {"embeddings": [[3.0, 4.0] + [0.0] * (ai.DIM - 2)]})
-        with mock.patch.object(httpx, "post", side_effect=fake_post), mock.patch.object(ai, "_client") as gemini:
+        with mock.patch.object(ai, "_http", mock.Mock(post=mock.Mock(side_effect=fake_post))), mock.patch.object(ai, "_client") as gemini:
             v = ai.embed(["humidity"], "query")
         gemini.assert_not_called()
         self.assertTrue(sent[0][0].endswith("/api/embed"))
@@ -264,13 +273,12 @@ class LocalModeTest(unittest.TestCase):
         self.assertAlmostEqual(float(v[0][0]), 0.6, places=5)  # unit length, as the index expects
 
     def test_indexing_sends_small_batches_so_questions_do_not_wait(self):
-        import httpx
         sizes = []
 
         def fake_post(url, json, timeout):
             sizes.append(len(json["input"]))
             return mock.Mock(raise_for_status=lambda: None, json=lambda: {"embeddings": [[1.0] * ai.DIM] * len(json["input"])})
-        with mock.patch.object(httpx, "post", side_effect=fake_post):
+        with mock.patch.object(ai, "_http", mock.Mock(post=mock.Mock(side_effect=fake_post))):
             self.assertEqual(ai.embed(["passage"] * 20, "document").shape, (20, ai.DIM))
         self.assertEqual(sizes, [8, 8, 4])
 
@@ -292,9 +300,8 @@ class LocalModeTest(unittest.TestCase):
             worker.join(1)
 
     def test_wrong_vector_size_is_an_error(self):
-        import httpx
         reply = mock.Mock(raise_for_status=lambda: None, json=lambda: {"embeddings": [[1.0] * 384]})
-        with mock.patch.object(httpx, "post", return_value=reply), self.assertRaises(ai.AIError):
+        with mock.patch.object(ai, "_http", mock.Mock(post=mock.Mock(return_value=reply))), self.assertRaises(ai.AIError):
             ai.embed(["x"])
 
     def test_answers_never_use_gemini(self):
@@ -638,8 +645,7 @@ class OllamaFallbackTest(unittest.TestCase):
         def fake_stream(method, url, json, timeout):
             calls.append(dict(json["options"]))
             return Resp(ok="num_gpu" not in json["options"])
-        import httpx
-        with mock.patch.object(httpx, "stream", side_effect=fake_stream):
+        with mock.patch.object(ai, "_http", mock.Mock(stream=mock.Mock(side_effect=fake_stream))):
             self.assertEqual(ai._ollama("m", "s", "u", 100), "hi")
         self.assertEqual([c.get("num_gpu") for c in calls], [99, None])
 

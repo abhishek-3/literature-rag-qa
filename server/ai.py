@@ -19,6 +19,7 @@ import time
 import numpy as np
 
 from config import SETTINGS
+from metadata import LazyClient
 
 # gemini-embedding-2 returns ONE combined vector for a list of texts; 001 returns one per text.
 EMBED_MODEL = "gemini-embedding-001"
@@ -32,6 +33,7 @@ BATCH = 100
 RETRY_CODES = {429, 500, 502, 503, 504}
 RETRY_WAITS = (2, 5, 15, 30, 60)  # seconds; free-tier quotas reset per minute
 OLLAMA_URL = "http://127.0.0.1:11434"
+_http = LazyClient()  # one client for every Ollama call: building one loads the CA bundle (~0.5 s)
 _local = threading.local()  # which provider wrote the last answer on this thread
 
 TASK = {"document": "RETRIEVAL_DOCUMENT", "query": "RETRIEVAL_QUERY"}
@@ -142,7 +144,7 @@ def _ollama_embed(texts, kind):
     for i in range(0, len(texts), EMBED_BATCH):
         batch = [LOCAL_PREFIX[kind] + t[:4000] for t in texts[i:i + EMBED_BATCH]]
         try:
-            r = httpx.post(f"{OLLAMA_URL}/api/embed", timeout=httpx.Timeout(600, connect=5),
+            r = _http.post(f"{OLLAMA_URL}/api/embed", timeout=httpx.Timeout(600, connect=5),
                            json={"model": model, "input": batch, "keep_alive": KEEP_LOADED, "options": EMBED_OPTIONS})
             r.raise_for_status()
             vecs = r.json()["embeddings"]
@@ -169,9 +171,8 @@ def ollama_model():
     name = (SETTINGS.get("ollama_model") or "").strip()
     if not SETTINGS.get("ollama_fallback") or not name:
         return None
-    import httpx
     try:
-        tags = httpx.get(f"{OLLAMA_URL}/api/tags", timeout=2).json().get("models", [])
+        tags = _http.get(f"{OLLAMA_URL}/api/tags", timeout=2).json().get("models", [])
     except Exception:
         return None
     have = {m.get("name") for m in tags} | {m.get("model") for m in tags}
@@ -188,12 +189,11 @@ _preloading = threading.Lock()
 def preload():
     """Load the fallback model in the background so the first local answer does not wait for it."""
     def run():
-        import httpx
         with _preloading:
             model = ollama_model()
             if model:
                 try:
-                    httpx.post(f"{OLLAMA_URL}/api/generate", timeout=120,
+                    _http.post(f"{OLLAMA_URL}/api/generate", timeout=120,
                                json={"model": model, "keep_alive": KEEP_LOADED, "options": LOAD_OPTIONS})
                 except Exception:
                     pass  # the real request will load it, or report the error
@@ -203,7 +203,6 @@ def preload():
 
 def _ollama_stream(model, system, user, max_tokens, schema=None):
     """Yield the local model's answer piece by piece."""
-    import httpx
     body = {"model": model, "stream": True, "think": False, "keep_alive": KEEP_LOADED,
             "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
             "options": {"temperature": 0, "num_predict": max(max_tokens, 256) * 2, **LOAD_OPTIONS}}
@@ -213,7 +212,7 @@ def _ollama_stream(model, system, user, max_tokens, schema=None):
         body["options"].update(gpu)
         started = False
         try:  # loading takes 10-20 s; a long answer on a CPU up to a few minutes
-            with httpx.stream("POST", f"{OLLAMA_URL}/api/chat", json=body, timeout=300) as r:
+            with _http.stream("POST", f"{OLLAMA_URL}/api/chat", json=body, timeout=300) as r:
                 r.raise_for_status()
                 for line in r.iter_lines():
                     d = json.loads(line) if line else {}
