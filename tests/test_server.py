@@ -319,6 +319,45 @@ class LocalModeTest(unittest.TestCase):
             self.assertTrue(done.wait(1), "the paper waited for a Gemini key in local mode")
             worker.join(1)
 
+    def test_ollama_is_started_when_it_is_not_running(self):
+        import httpx
+        ok = mock.Mock(raise_for_status=lambda: None, json=lambda: {"embeddings": [[1.0] * ai.DIM]})
+        down = httpx.ConnectError("[WinError 10061] refused")
+        with mock.patch.object(ai, "_http", mock.Mock(post=mock.Mock(side_effect=[down, ok]))), \
+                mock.patch.object(ai, "wake_ollama", return_value=True) as wake:
+            self.assertEqual(ai.embed(["x"], "query").shape, (1, ai.DIM))
+        wake.assert_called_once()
+        with mock.patch.object(ai, "_http", mock.Mock(post=mock.Mock(side_effect=down))), \
+                mock.patch.object(ai, "wake_ollama", return_value=False):
+            with self.assertRaises(ai.AIError) as e:
+                ai.embed(["x"], "query")
+        self.assertEqual(str(e.exception), ai.OLLAMA_DOWN)  # says what to do, not a socket error
+
+    def test_answer_waits_for_ollama_to_start(self):
+        import httpx
+
+        class Resp:
+            def __enter__(self): return self
+            def __exit__(self, *a): return False
+            def raise_for_status(self): pass
+            def iter_lines(self): return iter(['{"message": {"content": "hi"}}'])
+        stream = mock.Mock(side_effect=[httpx.ConnectError("refused"), Resp()])
+        with mock.patch.object(ai, "_http", mock.Mock(stream=stream)), \
+                mock.patch.object(ai, "wake_ollama", return_value=True):
+            self.assertEqual(ai._ollama("m", "s", "u", 100), "hi")
+        self.assertEqual(stream.call_count, 2)
+
+    def test_wake_starts_the_installed_ollama_app(self):
+        root = Path(tempfile.mkdtemp())
+        app = root / "Programs" / "Ollama" / "ollama app.exe"
+        app.parent.mkdir(parents=True)
+        app.write_bytes(b"")
+        with mock.patch.dict(os.environ, {"LOCALAPPDATA": str(root)}), \
+                mock.patch.object(ai, "_ollama_answers", side_effect=[False, False, True]), \
+                mock.patch.object(ai.subprocess, "Popen") as popen, mock.patch.object(ai.time, "sleep"):
+            self.assertTrue(ai.wake_ollama())
+        self.assertEqual(popen.call_args.args[0], [str(app)])
+
     def test_wrong_vector_size_is_an_error(self):
         reply = mock.Mock(raise_for_status=lambda: None, json=lambda: {"embeddings": [[1.0] * 384]})
         with mock.patch.object(ai, "_http", mock.Mock(post=mock.Mock(return_value=reply))), self.assertRaises(ai.AIError):

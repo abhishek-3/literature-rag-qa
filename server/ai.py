@@ -13,8 +13,11 @@ keyword fallback used instead).
 import json
 import os
 import re
+import shutil
+import subprocess
 import threading
 import time
+from pathlib import Path
 
 import numpy as np
 
@@ -34,6 +37,9 @@ RETRY_CODES = {429, 500, 502, 503, 504}
 RETRY_WAITS = (2, 5, 15, 30, 60)  # seconds; free-tier quotas reset per minute
 OLLAMA_URL = "http://127.0.0.1:11434"
 _http = LazyClient()  # one client for every Ollama call: building one loads the CA bundle (~0.5 s)
+OLLAMA_DOWN = ('Ollama is not running and could not be started. Start Ollama, or choose Google Gemini '
+               'under Settings > "AI runs on".')
+_waking = threading.Lock()
 _local = threading.local()  # which provider wrote the last answer on this thread
 
 TASK = {"document": "RETRIEVAL_DOCUMENT", "query": "RETRIEVAL_QUERY"}
@@ -143,13 +149,18 @@ def _ollama_embed(texts, kind):
     out = []
     for i in range(0, len(texts), EMBED_BATCH):
         batch = [LOCAL_PREFIX[kind] + t[:4000] for t in texts[i:i + EMBED_BATCH]]
-        try:
-            r = _http.post(f"{OLLAMA_URL}/api/embed", timeout=httpx.Timeout(600, connect=5),
-                           json={"model": model, "input": batch, "keep_alive": KEEP_LOADED, "options": EMBED_OPTIONS})
-            r.raise_for_status()
-            vecs = r.json()["embeddings"]
-        except Exception as e:
-            raise AIError(f"The local search model ({model}) failed: {e}. Is Ollama running?") from None
+        for attempt in range(2):
+            try:
+                r = _http.post(f"{OLLAMA_URL}/api/embed", timeout=httpx.Timeout(600, connect=5),
+                               json={"model": model, "input": batch, "keep_alive": KEEP_LOADED, "options": EMBED_OPTIONS})
+                r.raise_for_status()
+                vecs = r.json()["embeddings"]
+                break
+            except httpx.ConnectError:
+                if attempt or not wake_ollama():
+                    raise AIError(OLLAMA_DOWN) from None
+            except Exception as e:
+                raise AIError(f"The local search model ({model}) failed: {e}") from None
         if len(vecs) != len(batch) or any(len(x) != DIM for x in vecs):  # would attach wrong vectors to passages
             raise AIError(f"The local search model ({model}) must return {len(batch)} vectors of size {DIM}.")
         out.extend(vecs)
@@ -164,6 +175,32 @@ def _gemini(system, user, max_tokens, schema=None):
                                          max_output_tokens=max(max_tokens, 256) * 4, **extra)
     r = _with_retry(lambda: client.models.generate_content(model=LLM_MODEL, contents=user, config=config))
     return r.text or ""
+
+
+def _ollama_answers() -> bool:
+    try:
+        return _http.get(f"{OLLAMA_URL}/api/version", timeout=1).status_code == 200
+    except Exception:
+        return False
+
+
+def wake_ollama() -> bool:
+    """Start Ollama when it is installed but not running (quit from its tray icon, or crashed).
+    True once it answers; it takes a few seconds."""
+    with _waking:  # a search and an answer may both find it down: start it once
+        if _ollama_answers():
+            return True
+        app = Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / "Ollama" / "ollama app.exe"
+        cli = shutil.which("ollama")
+        cmd = [str(app)] if app.exists() else [cli, "serve"] if cli else None
+        if not cmd:
+            return False
+        subprocess.Popen(cmd, creationflags=0x08000000 | 0x00000008)  # no window, detached
+        for _ in range(60):
+            time.sleep(0.5)
+            if _ollama_answers():
+                return True
+        return False
 
 
 def ollama_model():
@@ -208,7 +245,10 @@ def _ollama_stream(model, system, user, max_tokens, schema=None):
             "options": {"temperature": 0, "num_predict": max(max_tokens, 256) * 2, **LOAD_OPTIONS}}
     if schema:
         body["format"] = schema  # Ollama constrains the output to this JSON schema
-    for gpu in (ALL_ON_GPU, {}):  # whole model on the GPU; if that fails (too little GPU memory), Ollama's own split
+    import httpx
+    tries, woken = [ALL_ON_GPU, {}], False  # whole model on the GPU; if that fails (too little GPU memory), Ollama's own split
+    while tries:
+        gpu = tries[0]
         body["options"].update(gpu)
         started = False
         try:  # loading takes 10-20 s; a long answer on a CPU up to a few minutes
@@ -223,10 +263,15 @@ def _ollama_stream(model, system, user, max_tokens, schema=None):
                         started = True
                         yield piece
             return
+        except httpx.ConnectError:
+            if started or woken or not wake_ollama():
+                raise AIError(OLLAMA_DOWN) from None
+            woken = True  # Ollama is up now: the same request again
         except Exception as e:
             if started or not gpu:  # half an answer cannot be retried cleanly
                 raise AIError(f"The local model ({model}) failed: {e}") from None
             body["options"].pop("num_gpu", None)
+            tries.pop(0)
 
 
 def _ollama(model, system, user, max_tokens, schema=None):
