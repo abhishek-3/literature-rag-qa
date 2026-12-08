@@ -136,8 +136,10 @@ def _ollama_embed(texts, kind):
     for i in range(0, len(texts), 64):
         batch = [LOCAL_PREFIX[kind] + t[:4000] for t in texts[i:i + 64]]
         try:
-            r = httpx.post(f"{OLLAMA_URL}/api/embed", json={"model": model, "input": batch, "keep_alive": KEEP_LOADED},
-                           timeout=httpx.Timeout(600, connect=5))
+            # on the CPU: next to the answer model it overfilled a 4 GB GPU and made answers 8x slower until reloaded;
+            # the small search model takes about 0.03 s per question on the CPU
+            r = httpx.post(f"{OLLAMA_URL}/api/embed", timeout=httpx.Timeout(600, connect=5),
+                           json={"model": model, "input": batch, "keep_alive": KEEP_LOADED, "options": {"num_gpu": 0}})
             r.raise_for_status()
             vecs = r.json()["embeddings"]
         except Exception as e:

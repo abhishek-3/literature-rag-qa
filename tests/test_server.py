@@ -259,6 +259,7 @@ class LocalModeTest(unittest.TestCase):
         gemini.assert_not_called()
         self.assertTrue(sent[0][0].endswith("/api/embed"))
         self.assertEqual(sent[0][1]["input"], ["search_query: humidity"])
+        self.assertEqual(sent[0][1]["options"], {"num_gpu": 0})  # the GPU is kept for the answer model
         self.assertAlmostEqual(float(v[0][0]), 0.6, places=5)  # unit length, as the index expects
 
     def test_papers_are_indexed_without_a_gemini_key(self):

@@ -40,7 +40,7 @@ Turn this off, or pick another model, in **Settings** ("Local model when Gemini 
 
 ### Everything on your computer
 
-To use no Google service at all, set **Settings > "AI runs on"** to "This computer only (Ollama)". Then indexing, search and answers all run through Ollama, and no text or key is sent to Google. Install the search model first with `ollama pull nomic-embed-text`. A library indexed with Gemini must be re-indexed after the switch (and again if you switch back), because vectors from two models cannot be mixed; the app asks for this. Local answers are much slower than Gemini's: about 1 to 2 minutes each on the laptop below.
+To use no Google service at all, set **Settings > "AI runs on"** to "This computer only (Ollama)". Then indexing, search and answers all run through Ollama, and no text or key is sent to Google. Install the search model first with `ollama pull nomic-embed-text`. A library indexed with Gemini must be re-indexed after the switch (and again if you switch back), because vectors from two models cannot be mixed; the app asks for this. On the laptop below, local answers take about 5 to 25 seconds (Gemini: 2 to 5). The search model runs on the processor, so the graphics card keeps all its memory for the answer model: with both on a 4 GB card, answers were 8 times slower. The cost is slower indexing, about 1.5 minutes for a typical paper.
 
 The app loads the whole model onto the graphics card when it can (Ollama's default leaves part of it on the CPU, which was about 3 times slower in our tests), keeps it loaded for 30 minutes, starts loading it as soon as Gemini runs out, and shows the answer while it is being written.
 
