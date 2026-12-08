@@ -21,23 +21,28 @@ CA = DATA / "certs" / "ca.crt"
 def already_running() -> bool:
     """True if the app is already open (it is brought forward). If only the launcher holds the port,
     ask it to hand the port over and return False so this instance starts."""
-    verify = str(CA) if CA.exists() else False
-    try:
-        r = httpx.get(BASE + "/__yield", timeout=3, verify=verify)
-    except Exception:
+    from launcher import port_busy
+    # Windows retries a refused connection for about 2 s per address, and "localhost" has two (::1, 127.0.0.1):
+    # asking over HTTPS when nothing runs cost 4 s of every start. A plain socket check answers at once.
+    if not port_busy():
         return False  # nothing is running
-    if r.status_code == 200 and r.text == "ok":  # launcher released the port
-        for _ in range(30):
-            try:
-                httpx.get(BASE + "/", timeout=0.5, verify=verify)
+    verify = str(CA) if CA.exists() else False
+    # IPv4 only: the app and the launcher listen on 127.0.0.1, so trying ::1 first only adds the 2 s wait
+    with httpx.Client(transport=httpx.HTTPTransport(local_address="0.0.0.0", verify=verify), timeout=3) as c:
+        try:
+            r = c.get(BASE + "/__yield")
+        except Exception:
+            return False
+        if r.status_code == 200 and r.text == "ok":  # launcher released the port
+            for _ in range(30):  # wait until it has let go of it
+                if not port_busy():
+                    break
                 time.sleep(0.2)
-            except Exception:
-                return False
-        return False
-    try:
-        return httpx.post(BASE + "/api/show-window", timeout=3, verify=verify).status_code == 200
-    except Exception:
-        return False
+            return False
+        try:
+            return c.post(BASE + "/api/show-window").status_code == 200
+        except Exception:
+            return False
 
 
 class JsApi:

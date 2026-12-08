@@ -713,5 +713,15 @@ class OllamaFallbackTest(unittest.TestCase):
         self.assertGreaterEqual(out[0]["similarity"], 30)
 
 
+class StartTest(unittest.TestCase):
+    def test_start_skips_the_https_check_when_nothing_runs(self):
+        import desktop
+        import launcher
+        # a refused HTTPS connection to localhost costs about 4 s on Windows: it must not happen at every start
+        with mock.patch.object(launcher, "port_busy", return_value=False), \
+                mock.patch.object(desktop.httpx, "Client", side_effect=AssertionError("HTTPS check made")):
+            self.assertFalse(desktop.already_running())
+
+
 if __name__ == "__main__":
     unittest.main()
