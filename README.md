@@ -26,7 +26,7 @@ The app uses the Gemini API for embeddings and answers. Gemini receives:
 - each question you ask, with the passages found for it;
 - each sentence you check in the Find references tab or the Word panel.
 
-Look-ups by DOI or arXiv id go to Crossref, OpenAlex, Semantic Scholar and arXiv; online search sends only keywords you approve. Your library, notes and settings stay in `data\` on your computer. Do not add papers you are not allowed to send to a third party. Free-tier Gemini data may be used by Google to improve its products, so check Google's current terms.
+Look-ups by DOI or arXiv id go to Crossref, OpenAlex, Semantic Scholar and arXiv; online search sends only keywords you approve. Your library, notes and settings stay in `data\` on your computer. `data\vectors.npz` is a copy of the search index, so search is ready a few seconds sooner after start; it is rebuilt by itself and can be deleted at any time. Do not add papers you are not allowed to send to a third party. Free-tier Gemini data may be used by Google to improve its products, so check Google's current terms.
 
 ## When Gemini runs out: local model (Ollama)
 

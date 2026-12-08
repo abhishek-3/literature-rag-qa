@@ -16,7 +16,9 @@ import db
 import metadata
 import ai
 import textutil
-from config import SETTINGS, save_settings
+from config import DATA, SETTINGS, save_settings
+
+VECTOR_CACHE = DATA / "vectors.npz"  # copy of the search vectors: loads in ~1 s instead of reading them from the database
 
 
 class VectorIndex:
@@ -25,8 +27,10 @@ class VectorIndex:
         self.ids = np.zeros(0, dtype=np.int64)
         self.doc_ids = np.zeros(0, dtype=np.int64)
         self.mat = np.zeros((0, 768), dtype=np.float32)
+        self._changes = 0  # counts add/remove_doc, so a cache written meanwhile is known to be stale
 
     def load(self):
+        """Fill the index from the database, or from the vector cache when it still matches. Returns "cache" or "db"."""
         # own read-only connection (WAL allows it), so the app's database stays free while 1 GB of vectors loads
         import sqlite3
         from config import DB_PATH
@@ -35,6 +39,13 @@ class VectorIndex:
         # read under the lock: a paper the worker stores meanwhile would be missing from the rows and then wiped
         with self.lock:
             try:
+                # which vectors the library holds: the passages of ready papers, and the model that made them
+                # (a re-index can reuse the same passage ids, so the model is part of it)
+                n, total, top = con.execute("SELECT count(*), total(c.id), max(c.id) FROM chunks c "
+                                            "JOIN documents d ON d.id=c.doc_id WHERE d.status='ready'").fetchone()
+                key = f"{library_tag()}|{n}|{int(total)}|{top}"
+                if self._read_cache(key):
+                    return "cache"
                 rows = con.execute("SELECT c.id, c.doc_id, c.emb FROM chunks c JOIN documents d ON d.id=c.doc_id "
                                    "WHERE d.status='ready'").fetchall()
             finally:
@@ -48,15 +59,51 @@ class VectorIndex:
                 self.ids = np.zeros(0, dtype=np.int64)
                 self.doc_ids = np.zeros(0, dtype=np.int64)
                 self.mat = np.zeros((0, 768), dtype=np.float32)
+            ids, doc_ids, mat, changes = self.ids, self.doc_ids, self.mat, self._changes
+        if len(ids):
+            self._write_cache(key, ids, doc_ids, mat)  # outside the lock: the worker need not wait for the disk
+            with self.lock:
+                if self._changes != changes:  # a paper was stored or removed while the cache was written
+                    VECTOR_CACHE.unlink(missing_ok=True)
+        return "db"
+
+    def _read_cache(self, key) -> bool:
+        try:
+            with np.load(VECTOR_CACHE) as f:
+                if str(f["key"]) != key:
+                    return False
+                self.ids, self.doc_ids = f["ids"], f["doc_ids"]
+                self.mat = f["mat"].astype(np.float32)
+            return True
+        except Exception:  # no cache yet, or a damaged one: the database is the source of truth
+            return False
+
+    @staticmethod
+    def _write_cache(key, ids, doc_ids, mat):
+        # half precision: half the disk and load time, and cosine scores change only in the 3rd decimal
+        tmp = VECTOR_CACHE.with_suffix(".tmp")
+        try:
+            with open(tmp, "wb") as f:
+                np.savez(f, key=np.array(key), ids=ids, doc_ids=doc_ids, mat=mat.astype(np.float16))
+            os.replace(tmp, VECTOR_CACHE)  # a crash mid-write never leaves a half-written cache
+        except Exception:
+            traceback.print_exc()  # the cache only speeds up start-up
+
+    def _changed(self):
+        # SQLite reuses the highest ids after a delete, so the cache's key alone could miss a replaced paper
+        self._changes += 1
+        VECTOR_CACHE.unlink(missing_ok=True)
 
     def add(self, doc_id, chunk_ids, vecs):
         with self.lock:
+            self._changed()
             self.ids = np.concatenate([self.ids, np.asarray(chunk_ids, dtype=np.int64)])
             self.doc_ids = np.concatenate([self.doc_ids, np.full(len(chunk_ids), doc_id, dtype=np.int64)])
             self.mat = vecs if self.mat.shape[0] == 0 else np.vstack([self.mat, vecs])
 
     def remove_doc(self, doc_id):
         with self.lock:
+            self._changed()
             keep = self.doc_ids != doc_id
             self.ids, self.doc_ids, self.mat = self.ids[keep], self.doc_ids[keep], self.mat[keep]
 
@@ -115,6 +162,7 @@ def reindex_all():
         db.x("DELETE FROM chunks")
         db.x("INSERT INTO chunks_fts(chunks_fts) VALUES('delete-all')")
         db.set_meta("embed_model", ai.embed_tag())
+        VECTOR_CACHE.unlink(missing_ok=True)  # every vector is about to be replaced
         INDEX.ids = np.zeros(0, dtype=np.int64)
         INDEX.doc_ids = np.zeros(0, dtype=np.int64)
         INDEX.mat = np.zeros((0, ai.DIM), dtype=np.float32)

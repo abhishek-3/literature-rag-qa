@@ -135,6 +135,26 @@ class ModelTagTest(unittest.TestCase):
         db.x("DELETE FROM meta")
         index.REINDEX_NEEDED.clear()
         self.addCleanup(index.REINDEX_NEEDED.clear)
+        index.VECTOR_CACHE.unlink(missing_ok=True)
+
+    def test_vector_cache_is_used_until_the_library_changes(self):
+        did = db.x("INSERT INTO documents(key, path, sha1, title, status, has_pdf) VALUES ('k6','c.pdf','s6','t','ready',1)")
+        vecs = np.random.default_rng(1).random((3, ai.DIM)).astype(np.float32)
+        ids = db.insert_chunks(did, [(1, f"text {i}", v.tobytes()) for i, v in enumerate(vecs)])
+        idx = index.INDEX
+        self.assertEqual(idx.load(), "db")
+        self.assertTrue(index.VECTOR_CACHE.exists())
+        self.assertEqual(idx.load(), "cache")
+        self.assertEqual(idx.ids.tolist(), ids)
+        np.testing.assert_allclose(idx.mat, vecs, atol=1e-3)  # stored in half precision
+        idx.remove_doc(did)  # a paper changed: the cache must not be trusted, even if ids come back the same
+        self.assertFalse(index.VECTOR_CACHE.exists())
+        self.assertEqual(idx.load(), "db")
+        db.set_meta("embed_model", "another-model:768")  # re-indexed with another model, same passage ids
+        self.assertEqual(idx.load(), "db")
+        index.VECTOR_CACHE.write_bytes(b"damaged")
+        self.assertEqual(idx.load(), "db")
+        self.assertEqual(idx.load(), "cache")
 
     def _old_library(self):
         did = db.x("INSERT INTO documents(key, path, sha1, title, status, has_pdf) VALUES ('k1','p','s1','t','ready',1)")
