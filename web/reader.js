@@ -237,7 +237,8 @@ const STARTERS = [
   "Which materials and methods were used?",
   "What key results and numbers are reported?",
   "What limitations or open questions do the authors mention?",
-  "How does this work compare with earlier studies?",
+  // worded like the papers' own comparisons ("compared to previously reported ..."), so search finds those passages
+  "How do the results compare with previously reported studies?",
 ];
 const askQ = document.getElementById("askQ"), askGo = document.getElementById("askGo"), askLog = document.getElementById("askLog");
 for (const q of STARTERS) {
