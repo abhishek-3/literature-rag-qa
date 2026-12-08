@@ -259,8 +259,20 @@ class LocalModeTest(unittest.TestCase):
         gemini.assert_not_called()
         self.assertTrue(sent[0][0].endswith("/api/embed"))
         self.assertEqual(sent[0][1]["input"], ["search_query: humidity"])
-        self.assertEqual(sent[0][1]["options"], {"num_gpu": 0})  # the GPU is kept for the answer model
+        self.assertEqual(sent[0][1]["options"]["num_gpu"], 0)  # the GPU is kept for the answer model
+        self.assertLess(sent[0][1]["options"]["num_thread"], os.cpu_count() or 2)  # never every core
         self.assertAlmostEqual(float(v[0][0]), 0.6, places=5)  # unit length, as the index expects
+
+    def test_indexing_sends_small_batches_so_questions_do_not_wait(self):
+        import httpx
+        sizes = []
+
+        def fake_post(url, json, timeout):
+            sizes.append(len(json["input"]))
+            return mock.Mock(raise_for_status=lambda: None, json=lambda: {"embeddings": [[1.0] * ai.DIM] * len(json["input"])})
+        with mock.patch.object(httpx, "post", side_effect=fake_post):
+            self.assertEqual(ai.embed(["passage"] * 20, "document").shape, (20, ai.DIM))
+        self.assertEqual(sizes, [8, 8, 4])
 
     def test_papers_are_indexed_without_a_gemini_key(self):
         import queue

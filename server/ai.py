@@ -127,19 +127,23 @@ def _unit(rows) -> np.ndarray:
     return v
 
 
+# on the CPU: next to the answer model it overfilled a 4 GB GPU and made answers 8x slower until reloaded.
+# Half the threads: as fast as all of them in tests, and the computer stays cool and responsive while indexing.
+EMBED_OPTIONS = {"num_gpu": 0, "num_thread": max(1, (os.cpu_count() or 2) // 2)}
+EMBED_BATCH = 8  # a search question waits for the batch in progress: about 4 s for 8 passages, 33 s for 64
+
+
 def _ollama_embed(texts, kind):
     """Vectors from the local search model, made exactly as the earlier all-local version made them,
     so a library it indexed keeps working."""
     import httpx
     model = SETTINGS.get("embed_model")
     out = []
-    for i in range(0, len(texts), 64):
-        batch = [LOCAL_PREFIX[kind] + t[:4000] for t in texts[i:i + 64]]
+    for i in range(0, len(texts), EMBED_BATCH):
+        batch = [LOCAL_PREFIX[kind] + t[:4000] for t in texts[i:i + EMBED_BATCH]]
         try:
-            # on the CPU: next to the answer model it overfilled a 4 GB GPU and made answers 8x slower until reloaded;
-            # the small search model takes about 0.03 s per question on the CPU
             r = httpx.post(f"{OLLAMA_URL}/api/embed", timeout=httpx.Timeout(600, connect=5),
-                           json={"model": model, "input": batch, "keep_alive": KEEP_LOADED, "options": {"num_gpu": 0}})
+                           json={"model": model, "input": batch, "keep_alive": KEEP_LOADED, "options": EMBED_OPTIONS})
             r.raise_for_status()
             vecs = r.json()["embeddings"]
         except Exception as e:
