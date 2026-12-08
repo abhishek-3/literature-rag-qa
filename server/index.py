@@ -32,19 +32,22 @@ class VectorIndex:
         from config import DB_PATH
         con = sqlite3.connect(f"file:{DB_PATH}?mode=ro", uri=True)
         con.row_factory = sqlite3.Row
-        try:
-            rows = con.execute("SELECT c.id, c.doc_id, c.emb FROM chunks c JOIN documents d ON d.id=c.doc_id "
-                               "WHERE d.status='ready'").fetchall()
-        finally:
-            con.close()
+        # read under the lock: a paper the worker stores meanwhile would be missing from the rows and then wiped
         with self.lock:
+            try:
+                rows = con.execute("SELECT c.id, c.doc_id, c.emb FROM chunks c JOIN documents d ON d.id=c.doc_id "
+                                   "WHERE d.status='ready'").fetchall()
+            finally:
+                con.close()
             if rows:
                 self.ids = np.fromiter((r["id"] for r in rows), dtype=np.int64, count=len(rows))
                 self.doc_ids = np.fromiter((r["doc_id"] for r in rows), dtype=np.int64, count=len(rows))
                 # one contiguous buffer instead of thousands of small arrays: much faster start-up
                 self.mat = np.frombuffer(b"".join(r["emb"] for r in rows), dtype=np.float32).reshape(len(rows), -1).copy()
-            else:
-                self.__init__()
+            else:  # not __init__(): that would replace the lock while it is held
+                self.ids = np.zeros(0, dtype=np.int64)
+                self.doc_ids = np.zeros(0, dtype=np.int64)
+                self.mat = np.zeros((0, 768), dtype=np.float32)
 
     def add(self, doc_id, chunk_ids, vecs):
         with self.lock:
@@ -83,14 +86,20 @@ READY = threading.Event()
 REINDEX_NEEDED = threading.Event()
 
 
+def library_tag():
+    """The model that built the stored vectors; a library without a tag was built by the earlier all-local version."""
+    return db.get_meta("embed_model") or ai.LEGACY_LOCAL_TAG
+
+
 def check_model():
     """Record the embedding model on a fresh library; flag a library built with a different one."""
-    if not db.q("SELECT 1 FROM chunks LIMIT 1", one=True):
-        db.set_meta("embed_model", ai.embed_tag())
-    if (db.get_meta("embed_model") or ai.LEGACY_LOCAL_TAG) == ai.embed_tag():
-        REINDEX_NEEDED.clear()
-    else:
-        REINDEX_NEEDED.set()
+    with INDEX.lock:  # _process checks the tag and stores a paper under this lock: no switch in between
+        if not db.q("SELECT 1 FROM chunks LIMIT 1", one=True):
+            db.set_meta("embed_model", ai.embed_tag())
+        if library_tag() == ai.embed_tag():
+            REINDEX_NEEDED.clear()
+        else:
+            REINDEX_NEEDED.set()
 
 
 def model_changed():
@@ -234,7 +243,7 @@ def _process(doc_id):
     tag = ai.embed_tag()
     vecs = ai.embed([c[1] for c in chunks], "document")
     with INDEX.lock:  # reindex_all changes the library's model under this lock
-        if ai.embed_tag() != tag or (db.get_meta("embed_model") or ai.LEGACY_LOCAL_TAG) != tag:
+        if ai.embed_tag() != tag or library_tag() != tag:
             # the AI provider changed while this PDF was embedded: its vectors would not match the library's
             db.update_doc(doc_id, status="queued")
             enqueue(doc_id)
@@ -243,10 +252,11 @@ def _process(doc_id):
         INDEX.remove_doc(doc_id)
         ids = db.insert_chunks(doc_id, [(pg, t, vecs[i].tobytes()) for i, (pg, t) in enumerate(chunks)])
         INDEX.add(doc_id, ids, vecs)
-    now_doc = db.get_doc(doc_id) or d  # details may have been imported/edited while this PDF was being read
-    if now_doc.get("meta_source") in ("import", "manual"):
-        md = {k: v for k, v in md.items() if k != "meta_source" and not now_doc.get(k)}
-    db.update_doc(doc_id, **md, n_pages=n, n_chunks=len(ids), status="ready")
+        now_doc = db.get_doc(doc_id) or d  # details may have been imported/edited while this PDF was being read
+        if now_doc.get("meta_source") in ("import", "manual"):
+            md = {k: v for k, v in md.items() if k != "meta_source" and not now_doc.get(k)}
+        # 'ready' inside the lock: INDEX.load reads only ready papers, and must not drop one already added
+        db.update_doc(doc_id, **md, n_pages=n, n_chunks=len(ids), status="ready")
     if md.get("doi"):
         db.x("UPDATE requests SET status='received', doc_id=? WHERE lower(doi)=lower(?) AND status='open'",
              (doc_id, md["doi"]))

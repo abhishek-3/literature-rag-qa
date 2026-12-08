@@ -192,6 +192,20 @@ class ModelTagTest(unittest.TestCase):
         self.assertEqual(db.get_doc(did)["status"], "queued")
         self.assertIsNone(db.q("SELECT 1 FROM chunks WHERE doc_id=?", (did,), one=True))
 
+    def test_paper_stored_while_the_index_loads_is_kept(self):
+        import threading
+        import time
+        idx = index.INDEX
+        with idx.lock:  # the worker is storing a paper while a load starts
+            loader = threading.Thread(target=idx.load)
+            loader.start()
+            time.sleep(0.3)  # the load is now under way
+            did = db.x("INSERT INTO documents(key, path, sha1, title, status, has_pdf) VALUES ('k3','y.pdf','s3','t','ready',1)")
+            ids = db.insert_chunks(did, [(1, "new text", np.ones(ai.DIM, dtype=np.float32).tobytes())])
+            idx.add(did, ids, np.ones((1, ai.DIM), dtype=np.float32))
+        loader.join(10)
+        self.assertIn(ids[0], idx.ids.tolist())
+
     def test_switching_provider_in_settings_rechecks_index(self):
         from fastapi.testclient import TestClient
         import app
