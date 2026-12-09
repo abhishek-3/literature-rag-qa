@@ -492,7 +492,7 @@ async function loadRequests() {
         <div class="small muted">${esc(authorsShort(a))} · ${esc(r.year || "")} · <i>${esc(r.journal || "")}</i></div></div>
         ${r.status === "open" ? `<span class="pill warn">needed · ${Math.round(r.score)}%</span>` : r.status === "received" ? `<span class="pill good">received ✔</span>` : `<span class="pill">${esc(r.status)}</span>`}</div>
       ${r.for_text ? `<blockquote>For your sentence: ${esc(r.for_text)}</blockquote>` : ""}
-      <div class="row">${r.url ? `<a href="${esc(r.url)}" target="_blank">Open publisher page ↗</a>` : ""}
+      <div class="row">${/^https?:\/\//i.test(r.url || "") ? `<a href="${esc(r.url)}" target="_blank">Open publisher page ↗</a>` : ""}
         ${r.doi ? `<span class="small muted">DOI ${esc(r.doi)}</span>` : ""}<div class="spacer"></div>
         ${r.status === "received" && r.for_text ? `<button class="small primary" data-act="recheck">Check sentence again</button>` : ""}
         ${r.status === "open" ? `<button class="small" data-act="dismiss">Dismiss</button>` : `<button class="small" data-act="done">Remove</button>`}</div>
@@ -613,8 +613,8 @@ async function loadSettings() {
     <label>Research field</label><input id="s_field_hint" value="${esc(s.field_hint)}">
     <label>Local model when Gemini runs out</label><input id="s_ollama_fallback" type="checkbox" ${s.ollama_fallback ? "checked" : ""} style="justify-self:start" title="Uses Ollama on this computer for answers and verdicts when Gemini's free daily limit is used up">
     <label>Ollama model</label><input id="s_ollama_model" value="${esc(s.ollama_model)}" title="Install with: ollama pull <name>">
-    <label>OpenAlex key</label><input id="s_openalex_api_key" value="${esc(s.openalex_api_key)}" placeholder="optional, free from openalex.org">
-    <label>Semantic Scholar key</label><input id="s_s2_api_key" value="${esc(s.s2_api_key)}" placeholder="optional, free; avoids rate limits">`;
+    <label>OpenAlex key</label><input id="s_openalex_api_key" type="password" autocomplete="off" placeholder="${s.openalex_key_set ? "Saved. Paste a new key to replace it" : "optional, free from openalex.org"}">
+    <label>Semantic Scholar key</label><input id="s_s2_api_key" type="password" autocomplete="off" placeholder="${s.s2_key_set ? "Saved. Paste a new key to replace it" : "optional, free; avoids rate limits"}">`;
   document.getElementById("s_reindex").onclick = async e => {
     const where = document.getElementById("s_ai_provider").value === "local" ? "the local model on this computer" : "Gemini (this uses your Gemini quota)";
     if (!confirm(`Re-read and re-index every PDF with ${where}? It can take a long time for a big library. Search is unavailable until it finishes.`)) return;

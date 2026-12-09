@@ -4,7 +4,7 @@ import streamlit as st
 
 from rag import answer as rag
 
-st.set_page_config(page_title="MXene Literature Q&A", page_icon="🔬", layout="centered")
+st.set_page_config(page_title="Literature Q&A", page_icon="🔬", layout="centered")
 
 st.markdown(
     """
@@ -18,7 +18,7 @@ st.markdown(
     unsafe_allow_html=True,
 )
 
-st.title("MXene gas-sensing literature Q&A")
+st.title("Literature Q&A")
 st.caption("Answers come only from the indexed papers and cite the paper and page.")
 
 try:
@@ -42,7 +42,7 @@ with st.sidebar:
 
 question = st.text_input(
     "Ask a question",
-    placeholder="e.g. How does humidity affect the response of Ti3C2Tx sensors?",
+    placeholder="e.g. Which method gave the highest accuracy?",
 )
 
 if question.strip():

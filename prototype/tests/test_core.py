@@ -8,7 +8,7 @@ from pypdf import PdfWriter
 
 from rag import index, ingest
 
-WORDS = ["ammonia", "humidity", "ti3c2", "selectivity", "recovery", "ethanol"]
+WORDS = ["ammonia", "humidity", "catalyst", "selectivity", "recovery", "ethanol"]
 
 
 def fake_embed(texts):
@@ -83,7 +83,7 @@ class LoadFolderTest(unittest.TestCase):
 
 class IndexTest(unittest.TestCase):
     chunks = [
-        {"paper": "a.pdf", "page": 1, "text": "Ti3C2 senses ammonia at room temperature"},
+        {"paper": "a.pdf", "page": 1, "text": "The catalyst converts ammonia at room temperature"},
         {"paper": "b.pdf", "page": 3, "text": "humidity lowers the recovery of the sensor"},
         {"paper": "c.pdf", "page": 7, "text": "ethanol selectivity of doped films"},
     ]

@@ -25,6 +25,12 @@ lower lowest good better best large larger small smaller excellent remarkable gr
 exhibit exhibits exhibited demonstrate demonstrated demonstrates reported report reports used use using based via
 our we they them it's one two""".split())
 
+def web_url(u) -> str:
+    """u if it is an http(s) link, else "": a record could carry a javascript: link that runs in the app's page."""
+    u = (u or "").strip()
+    return u if u.lower().startswith(("http://", "https://")) else ""
+
+
 KW_SCHEMA = {"type": "object", "properties": {"query": {"type": "string"}}, "required": ["query"]}
 
 
@@ -87,7 +93,7 @@ def openalex(q, n=20):
             "volume": bib.get("volume") or "", "issue": bib.get("issue") or "", "pages": pages,
             "doi": (w.get("doi") or "").replace("https://doi.org/", ""),
             "abstract": _inv_abstract(w.get("abstract_inverted_index")),
-            "oa_url": (w.get("open_access") or {}).get("oa_url") or "",
+            "oa_url": web_url((w.get("open_access") or {}).get("oa_url")),
             "is_oa": (w.get("open_access") or {}).get("is_oa", False),
             "cited_by": w.get("cited_by_count", 0),
             "retracted": 1 if w.get("is_retracted") else 0,
@@ -117,8 +123,8 @@ def semanticscholar(q, n=20):
             "volume": (j.get("volume") or "").strip(), "issue": "", "pages": (j.get("pages") or "").strip(),
             "doi": (p.get("externalIds") or {}).get("DOI", "") or "",
             "abstract": p.get("abstract") or "",
-            "oa_url": ((p.get("openAccessPdf") or {}).get("url")) or "",
-            "is_oa": bool((p.get("openAccessPdf") or {}).get("url")),
+            "oa_url": web_url((p.get("openAccessPdf") or {}).get("url")),
+            "is_oa": bool(web_url((p.get("openAccessPdf") or {}).get("url"))),
             "cited_by": p.get("citationCount", 0),
             "retracted": 0, "doc_type": "journal-article",
             "source": "Semantic Scholar",

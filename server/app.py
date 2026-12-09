@@ -66,7 +66,11 @@ async def _same_origin_only(request, call_next):
     if request.method not in ("GET", "HEAD", "OPTIONS") and origin is not None \
             and origin.split("://", 1)[-1] not in hosts:
         return JSONResponse({"detail": "Requests from other websites are not allowed."}, status_code=403)
-    return await call_next(request)
+    response = await call_next(request)
+    if not request.url.path.startswith("/addin/"):  # Word shows the add-in in a frame; nothing else may be framed
+        response.headers["X-Frame-Options"] = "DENY"  # a framing site could trick clicks that pass the Origin check
+        response.headers["Content-Security-Policy"] = "frame-ancestors 'none'"
+    return response
 
 
 @app.middleware("http")
@@ -131,7 +135,7 @@ def pick_files():
 @app.post("/api/add-path")
 def add_path(body: dict = Body(...)):
     p = body.get("path", "").strip().strip('"')
-    if p.startswith(("\\\\", "//")):  # network share: opening it can send your Windows login hash to that server
+    if index.is_network_path(p):
         raise HTTPException(400, "Network paths are not supported. Copy the PDFs to this computer first.")
     if not os.path.exists(p):
         raise HTTPException(404, "Path not found")
@@ -293,8 +297,13 @@ def all_annotations(q: str = ""):
     return [dict(r) for r in db.q(sql + "ORDER BY a.created_at DESC LIMIT 500", args)]
 
 
+COLORS = ("yellow", "green", "blue", "pink")  # the reader's highlight colours; used as a CSS class
+
+
 @app.post("/api/annotations")
 def add_annotation(body: dict = Body(...)):
+    if body.get("color", "yellow") not in COLORS:
+        raise HTTPException(400, "Unknown colour.")
     import json
     aid = db.x("INSERT INTO annotations(doc_id, page, rects, text, color, note, created_at) VALUES (?,?,?,?,?,?,?)",
                (int(body["doc_id"]), int(body["page"]), json.dumps(body.get("rects", [])), body.get("text", "")[:5000],
@@ -304,6 +313,8 @@ def add_annotation(body: dict = Body(...)):
 
 @app.patch("/api/annotations/{aid}")
 def edit_annotation(aid: int, body: dict = Body(...)):
+    if "color" in body and body["color"] not in COLORS:
+        raise HTTPException(400, "Unknown colour.")
     for k in ("note", "color"):
         if k in body:
             db.x(f"UPDATE annotations SET {k}=? WHERE id=?", (body[k], aid))
@@ -464,7 +475,7 @@ def add_request(body: dict = Body(...)):
     db.x("INSERT INTO requests(doi, title, authors, year, journal, url, for_text, score, status, created_at) "
          "VALUES (?,?,?,?,?,?,?,?, 'open', ?)",
          (d.get("doi"), d.get("title"), json.dumps(d.get("authors") or []), d.get("year"), d.get("journal"),
-          d.get("oa_url") or (f"https://doi.org/{d['doi']}" if d.get("doi") else ""),
+          online.web_url(d.get("oa_url")) or (f"https://doi.org/{d['doi']}" if d.get("doi") else ""),
           body.get("text", "")[:600], body.get("score", 0), db.now()))
     return {"ok": True}
 
@@ -502,8 +513,9 @@ STARTUP_LNK = Path(os.environ.get("APPDATA", "")) / "Microsoft/Windows/Start Men
 
 
 def _public_settings():
-    """Settings for the browser: the Gemini key is replaced by a yes/no flag."""
-    return {**{k: v for k, v in SETTINGS.items() if k != "gemini_api_key"},
+    """Settings for the browser: each API key is replaced by a yes/no flag."""
+    return {**{k: v for k, v in SETTINGS.items() if not k.endswith("_api_key")},
+            **{k[:-len("_api_key")] + "_key_set": bool(v) for k, v in SETTINGS.items() if k.endswith("_api_key")},
             "gemini_key_set": bool(ai.api_key()), "start_with_windows": STARTUP_LNK.exists()}
 
 
@@ -537,8 +549,11 @@ def start_with_windows(body: dict = Body(...)):
 
 @app.post("/api/settings")
 def set_settings(body: dict = Body(...)):
-    if not (body.get("gemini_api_key") or "").strip():
-        body.pop("gemini_api_key", None)  # an empty field means "keep the saved key"
+    for k in [k for k in body if k.endswith("_api_key")]:
+        if not (body[k] or "").strip():
+            body.pop(k)  # an empty field means "keep the saved key"
+    if any(index.is_network_path(f) for f in body.get("watched_folders") or []):
+        raise HTTPException(400, "Network paths are not supported.")
     if "default_style" in body and body["default_style"] not in styles.STYLES:
         raise HTTPException(400, "Unknown citation style.")
     before = ai.embed_tag()

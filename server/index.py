@@ -219,6 +219,11 @@ def _pdfs(p: Path):
     return [p] if p.suffix.lower() == ".pdf" else []
 
 
+def is_network_path(p) -> bool:
+    """A network share (two leading slashes): opening it can send your Windows login hash to that server."""
+    return str(p).strip().strip('"').startswith(("\\\\", "//"))
+
+
 def add_paths(paths, collections_root=None):
     """collections_root: a folder path; each PDF is filed into a collection mirroring its subfolder."""
     import organize

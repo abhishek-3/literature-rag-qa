@@ -7,12 +7,12 @@ from rag import index
 LLM_MODEL = "gemini-3.5-flash-lite"  # gemini-2.5-flash is closed to new keys; 3.8-flash often returns 503
 NOT_FOUND = "The indexed papers do not answer this question."
 
-PROMPT = """You answer questions about research papers on MXene gas sensing.
+PROMPT = """You answer questions about research papers.
 Use ONLY the numbered passages below. After every sentence, cite the passages it
 relies on with their labels in square brackets, like [S2] or [S1, S3].
 If the passages do not contain the answer, reply exactly: {not_found}
 Be concise and precise; keep numbers and units as written.
-Write plain text only: no Markdown, no LaTeX (write Ti3C2Tx, not a dollar-sign formula).
+Write plain text only: no Markdown, no LaTeX (write H2O, not a dollar-sign formula).
 
 Passages:
 {passages}

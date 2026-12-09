@@ -107,6 +107,8 @@ def api_import(body: dict = Body(...)):
     """{path} of a .bib/.ris file, or {text, filename}. Optional collection name."""
     if body.get("path"):
         p = Path(body["path"])
+        if index.is_network_path(p):
+            raise HTTPException(400, "Network paths are not supported. Copy the file to this computer first.")
         if not p.is_file():
             raise HTTPException(404, "File not found")
         raw = p.read_bytes()

@@ -1,6 +1,6 @@
 # Literature RAG Q&A
 
-Ask questions about a folder of research papers (built for MXene gas sensing).
+Ask questions about a folder of research papers.
 Every answer cites the source paper and page. Python, FAISS, Gemini, Streamlit.
 
 ## Setup

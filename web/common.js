@@ -84,7 +84,7 @@ const RT = (() => {
     if (item.kind === "library") btn(RT.openReader ? "Read at this line" : "Open PDF", () =>
       RT.openReader ? RT.openReader(d.id, item.page, item.evidence) : api(`/api/documents/${d.id}/open`, {}));
     btn("Copy line", b => { navigator.clipboard?.writeText(el.querySelector(".ev").textContent); b.textContent = "Copied"; });
-    if (item.kind === "online" && item.status === "open_access" && d.oa_url) btn("Download PDF ↗", () => (window.pywebview?.api ? window.pywebview.api.open_external(d.oa_url) : window.open(d.oa_url, "_blank")));
+    if (item.kind === "online" && item.status === "open_access" && /^https?:\/\//i.test(d.oa_url || "")) btn("Download PDF ↗", () => (window.pywebview?.api ? window.pywebview.api.open_external(d.oa_url) : window.open(d.oa_url, "_blank")));
     if (item.kind === "online" && item.status === "paywalled") btn("Add to PDF requests", async b => {
       await api("/api/requests", { doc: d, text: opts.text, score: item.usable ?? item.similarity });
       b.textContent = "✔ Requested"; b.disabled = true;
@@ -98,7 +98,7 @@ const RT = (() => {
     const vbox = el.querySelector(".verdict");
     if (v.skipped || v.error) { vbox.innerHTML = `<span class="muted">${v.error ? "AI check failed" : ""}</span>`; return item.similarity >= minScore; }
     const [cls, label] = VERDICT[v.verdict] || ["info", v.verdict];
-    vbox.innerHTML = `<span class="pill ${cls}">${label}</span>`;
+    vbox.innerHTML = `<span class="pill ${cls}">${esc(label)}</span>`;
     el.querySelector(".score").textContent = `${Math.round(v.usable)}%`;
     el.querySelector(".score").className = `score ${scoreClass(v.usable)}`;
     el.querySelector(".label").textContent = "usable";

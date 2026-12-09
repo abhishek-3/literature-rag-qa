@@ -2,7 +2,7 @@
 const { api, esc } = RT;
 const CITE = "rt-cite:", BIB = "rt-bib";
 let trackedSel = null;
-const msg = t => (document.getElementById("msg").innerHTML = t || "");
+const msg = t => (document.getElementById("msg").textContent = t || "");  // error text comes from outside: never as HTML
 
 window.__rtlog?.("taskpane.js running; Office=" + typeof Office);
 // anything that fails inside Word is invisible otherwise: show it in the panel and send it to the server log

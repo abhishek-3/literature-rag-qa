@@ -637,6 +637,29 @@ class SecurityTest(unittest.TestCase):
     def test_network_path_is_refused(self):
         r = self.client.post("/api/add-path", json={"path": r"\\attacker\share"})
         self.assertEqual(r.status_code, 400)
+        self.assertEqual(self.client.post("/api/import", json={"path": r"\\attacker\share\x.bib"}).status_code, 400)
+        r = self.client.post("/api/settings", json={"watched_folders": [r"\\attacker\share"]})
+        self.assertEqual(r.status_code, 400)
+
+    def test_pages_cannot_be_framed_by_other_sites(self):  # clickjacking
+        self.assertEqual(self.client.get("/api/documents").headers["x-frame-options"], "DENY")
+
+    def test_no_api_key_is_sent_to_the_page(self):
+        self.client.post("/api/settings", json={"s2_api_key": "s2-secret"})
+        s = self.client.get("/api/settings").json()
+        self.assertNotIn("s2-secret", str(s))
+        self.assertTrue(s["s2_key_set"])
+        self.client.post("/api/settings", json={"s2_api_key": "", "min_score": 60})  # empty field keeps the key
+        self.assertTrue(self.client.get("/api/settings").json()["s2_key_set"])
+
+    def test_only_web_links_from_online_records(self):
+        import online
+        self.assertEqual(online.web_url("javascript:alert(1)"), "")
+        self.assertEqual(online.web_url(" https://x.org/a.pdf"), "https://x.org/a.pdf")
+
+    def test_highlight_colour_must_be_a_known_one(self):
+        r = self.client.post("/api/annotations", json={"doc_id": 1, "page": 1, "color": 'x" onmouseover="alert(1)'})
+        self.assertEqual(r.status_code, 400)
 
     def test_bibliography_escapes_initials_and_year(self):
         import styles
